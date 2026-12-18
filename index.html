@@ -3,7 +3,13 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#1f7a5c">
+<meta name="theme-color" content="#166534">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="SchoolBag">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
 <title>SchoolBag</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
@@ -62,6 +68,9 @@ label.f{font-size:13px;color:var(--mu);font-weight:600}
 img.th{max-width:100%;border-radius:10px;margin-top:6px}
 .light{position:fixed;inset:0;background:rgba(0,0,0,.9);z-index:99;display:flex;align-items:center;justify-content:center}
 .light img{max-width:95%;max-height:95%}
+.tip{position:fixed;bottom:76px;left:0;right:0;background:#1f7a5c;color:#fff;padding:12px 14px;padding-top:12px;padding-bottom:calc(12px + env(safe-area-inset-bottom));margin:0;z-index:19;font-size:14px;line-height:1.4;display:flex;gap:10px;align-items:flex-start}
+.tip button{background:none;border:0;color:#fff;padding:0;font-size:18px;flex:0 0 auto;cursor:pointer}
+.tip b{display:block}
 .hide{display:none!important}
 </style>
 </head>
@@ -86,6 +95,10 @@ img.th{max-width:100%;border-radius:10px;margin-top:6px}
   <button data-t="after"><span>⚽</span>After-School</button>
   <button data-t="qa"><span>💬</span>Parent Q&amp;A</button>
 </nav>
+<div id="tip" class="tip hide">
+  <button id="tipClose">✕</button>
+  <div><b>📲 Save SchoolBag to your home screen</b> for quick morning checks. <i>Tap Share → Add to Home Screen on iPhone, or Menu → Install App on Android.</i></div>
+</div>
 <div id="modalRoot"></div>
 
 <script>
@@ -506,7 +519,16 @@ async function boot() {
   if (!S.classes.find(c => c.id === S.current)) S.current = S.classes[0].id;
   renderHeader(); await loadAll();
 }
+function showTip() {
+  const isStandalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+  const tipDismissed = ls.get("sb_tip_dismissed", false);
+  const tip = $("#tip");
+  if (!isStandalone && !tipDismissed) tip.classList.remove("hide");
+  const close = tip.querySelector("#tipClose");
+  if (close) close.onclick = () => { ls.set("sb_tip_dismissed", true); tip.classList.add("hide"); };
+}
 boot();
+showTip();
 </script>
 </body>
 </html>
