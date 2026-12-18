@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="en-IE">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f7a5c">
+<title>SchoolBag</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{--g:#1f7a5c;--gd:#165a44;--bg:#f4f7f5;--card:#fff;--tx:#1d2b25;--mu:#66756d;--bd:#dfe8e3;--am:#f5a623;--rd:#d64545;--r:14px}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--tx);padding-bottom:76px}
+header{position:sticky;top:0;z-index:20;background:var(--g);color:#fff;padding:10px 14px;display:flex;gap:10px;align-items:center;padding-top:calc(10px + env(safe-area-inset-top))}
+header h1{font-size:18px;margin:0;flex:0 0 auto}
+header select{flex:1;min-width:0;padding:8px;border-radius:10px;border:0;font-size:15px;background:#fff;color:var(--tx)}
+main{max-width:640px;margin:0 auto;padding:12px}
+.scan{width:100%;border:0;border-radius:var(--r);background:var(--am);color:#2b1c00;font-size:18px;font-weight:700;padding:16px;box-shadow:0 3px 8px rgba(0,0,0,.15);cursor:pointer}
+.scan:disabled{opacity:.6}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:var(--r);padding:14px;margin:12px 0}
+.card.pin{border:2px solid var(--g);background:#f0faf5}
+.card h2,.card h3{margin:0 0 8px;font-size:17px}
+h4{margin:18px 0 4px;font-size:15px;color:var(--gd)}
+.muted{color:var(--mu);font-size:14px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.sp{justify-content:space-between}
+button,.btn{font:inherit;cursor:pointer}
+.b{background:var(--g);color:#fff;border:0;border-radius:10px;padding:10px 14px;font-weight:600}
+.b.sec{background:#e5efe9;color:var(--gd)}
+.b.red{background:var(--rd)}
+.b.wa{background:#25d366;color:#053b1a}
+.b.sm{padding:6px 10px;font-size:14px}
+.pills{display:flex;gap:8px;overflow-x:auto;padding:4px 0 8px}
+.pill{flex:0 0 auto;border:1px solid var(--bd);background:#fff;border-radius:999px;padding:7px 13px;font-size:14px}
+.pill.on{background:var(--g);color:#fff;border-color:var(--g)}
+.tag{display:inline-block;font-size:12px;padding:2px 8px;border-radius:999px;background:#e5efe9;color:var(--gd);font-weight:600}
+.tag.dress_code{background:#e8e3fa;color:#47339a}.tag.money_raffle{background:#fdecc8;color:#7a4b00}
+.tag.ans{background:var(--g);color:#fff}
+.ev{display:flex;gap:12px;padding:10px 0;border-top:1px solid var(--bd)}
+.ev:first-of-type{border-top:0}
+.date{flex:0 0 52px;text-align:center;background:#e5efe9;border-radius:10px;padding:4px 0;line-height:1.1}
+.date b{display:block;font-size:20px}.date span{font-size:12px;text-transform:uppercase;color:var(--gd)}
+ul.chk{margin:4px 0;padding-left:20px}
+label.hw{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--bd)}
+label.hw input{width:22px;height:22px;margin-top:2px;flex:0 0 auto}
+label.hw.done span.t{text-decoration:line-through;color:var(--mu)}
+nav{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid var(--bd);display:flex;z-index:20;padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;border:0;background:none;padding:9px 2px;font-size:12px;color:var(--mu)}
+nav button span{display:block;font-size:20px}
+nav button.on{color:var(--g);font-weight:700}
+.fab{position:fixed;right:16px;bottom:84px;z-index:15}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:50;display:flex;align-items:flex-end;justify-content:center}
+.sheet{background:#fff;width:100%;max-width:640px;max-height:92vh;overflow:auto;border-radius:18px 18px 0 0;padding:16px}
+.sheet h2{margin-top:0}
+input,select,textarea{width:100%;font:inherit;padding:10px;border:1px solid var(--bd);border-radius:10px;margin:4px 0 10px;background:#fff}
+label.f{font-size:13px;color:var(--mu);font-weight:600}
+.rev{border:1px solid var(--bd);border-radius:12px;padding:10px;margin-bottom:10px;background:#fafcfb}
+.empty{text-align:center;color:var(--mu);padding:24px 8px}
+.toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:10px;z-index:99;max-width:90%}
+.err{color:var(--rd);font-size:14px;min-height:18px}
+.reply{border-left:3px solid var(--bd);padding:4px 0 4px 10px;margin:8px 0}
+.reply.ok{border-color:var(--g);background:#f0faf5}
+img.th{max-width:100%;border-radius:10px;margin-top:6px}
+.light{position:fixed;inset:0;background:rgba(0,0,0,.9);z-index:99;display:flex;align-items:center;justify-content:center}
+.light img{max-width:95%;max-height:95%}
+.hide{display:none!important}
+</style>
+</head>
+<body>
+<header>
+  <h1>🎒 SchoolBag</h1>
+  <select id="classSel" aria-label="Switch class"></select>
+</header>
+<main>
+  <input type="file" id="scanInput" accept="image/*" capture="environment" class="hide">
+  <input type="file" id="galleryInput" accept="image/*" multiple class="hide">
+  <button class="scan" id="scanBtn">📸 Magic Scan Note / Homework</button>
+  <div class="row" style="margin-top:6px">
+    <button class="b sec sm" id="camBtn">Take photo</button>
+    <button class="b sec sm" id="galBtn">Choose from gallery</button>
+  </div>
+  <div id="view"></div>
+</main>
+<nav id="nav">
+  <button data-t="today" class="on"><span>📅</span>Today</button>
+  <button data-t="hw"><span>📚</span>Homework</button>
+  <button data-t="after"><span>⚽</span>After-School</button>
+  <button data-t="qa"><span>💬</span>Parent Q&amp;A</button>
+</nav>
+<div id="modalRoot"></div>
+
+<script>
+/* ---------- Config ---------- */
+const SUPABASE_URL = "https://nowmrfhuwwycucsirzxr.supabase.co";
+const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5vd21yZmh1d3d5Y3Vjc2lyenhyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc1OTgxODQsImV4cCI6MjExMzE3NDE4NH0.J8lbyjcpE2Km9BrCOtovazEi-ZMUX_esrChP6dOSiIk";
+const SCAN_FUNCTION_SLUG = "bright-worker";
+/*
+ Assumed schema (adjust column names below if yours differ):
+ classes(id, name, school_name not null, join_code)
+ class_events(id, class_id, title, event_date date, category 'dress_code'|'school_event'|'money_raffle', details, bag_check_items text, posted_by)
+ homework_items(id, class_id, week_label, subject, description, due_date, image_url, posted_by)
+ activities(id, class_id, title, day_time, location, what_to_pack, is_local_notice bool, posted_by)
+ qa_posts(id, class_id, question, author, created_at)
+ qa_replies(id, post_id, body, author, is_answer bool, created_at)
+ Storage bucket "class-notes" (public) for sheet photos.
+*/
+const ACTIVITY_TABLE = "activities";
+const BUCKET = "class-notes";
+const db = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+/* ---------- State ---------- */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const ls = {
+  get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+  set: (k, v) => localStorage.setItem(k, JSON.stringify(v))
+};
+const S = {
+  name: ls.get("sb_name", ""),
+  classes: ls.get("sb_classes", []),      // [{id,name,join_code}]
+  current: ls.get("sb_current", null),     // class id
+  tab: "today", filter: "all",
+  events: [], homework: [], acts: [], posts: [], replies: {},
+  done: ls.get("sb_hw_done", {})
+};
+const cls = () => S.classes.find(c => c.id === S.current);
+const today = () => new Date().toISOString().slice(0, 10);
+const localToday = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; };
+
+function toast(m) {
+  const t = document.createElement("div"); t.className = "toast"; t.textContent = m;
+  document.body.append(t); setTimeout(() => t.remove(), 3000);
+}
+function modal(html) {
+  const m = document.createElement("div"); m.className = "modal";
+  m.innerHTML = `<div class="sheet">${html}</div>`;
+  m.addEventListener("click", e => { if (e.target === m && m.dataset.lock !== "1") m.remove(); });
+  $("#modalRoot").append(m); return m;
+}
+const arr = v => Array.isArray(v) ? v : (v ? String(v).split(/\n|,/).map(s => s.trim()).filter(Boolean) : []);
+const fmtDate = d => { if (!d) return ""; const x = new Date(d + "T12:00:00"); return x.toLocaleDateString("en-IE", { weekday: "short", day: "numeric", month: "short" }); };
+
+/* ---------- Onboarding / classes ---------- */
+function persistClasses() { ls.set("sb_classes", S.classes); ls.set("sb_current", S.current); }
+
+async function lookupClass(code) {
+  const { data, error } = await db.from("classes").select("*").ilike("join_code", code.trim()).limit(1);
+  if (error) throw error;
+  return data && data[0];
+}
+function addClassLocal(c) {
+  if (!S.classes.find(x => x.id === c.id)) S.classes.push({ id: c.id, name: c.name, join_code: c.join_code });
+  S.current = c.id; persistClasses();
+}
+function genCode(name) {
+  const base = (name || "CLASS").toUpperCase().replace(/[^A-Z0-9]+/g, "").slice(0, 8) || "CLASS";
+  return `${base}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
+}
+
+function joinModal(first) {
+  const m = modal(`
+    <h2>${first ? "Welcome to SchoolBag 🎒" : "Add a class"}</h2>
+    <div class="row" style="margin-bottom:8px">
+      <button class="pill on" data-mode="join">Join with code</button>
+      <button class="pill" data-mode="create">+ Create New Class</button>
+    </div>
+    ${first ? `<label class="f">Your display name</label><input id="jName" placeholder="Sarah - Leo's Mam" value="${esc(S.name)}">` : ""}
+    <div id="jJoin">
+      <label class="f">Class join code</label>
+      <input id="jCode" placeholder="LEIXLIP-2B" value="${first ? "LEIXLIP-2B" : ""}" autocapitalize="characters">
+    </div>
+    <div id="jCreate" class="hide">
+      <label class="f">Class name</label><input id="jCname" placeholder="2nd Class – Ms Murphy">
+      <label class="f">School name</label><input id="jSchool" placeholder="Scoil Naomh Mhuire">
+      <p class="muted">We'll generate a code you can share with other parents.</p>
+    </div>
+    <div class="err" id="jErr"></div>
+    <div class="row"><button class="b" id="jGo">Continue</button>${first ? "" : `<button class="b sec" id="jCancel">Cancel</button>`}</div>`);
+  if (first) m.dataset.lock = "1";
+  let mode = "join";
+  m.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => {
+    mode = b.dataset.mode;
+    m.querySelectorAll("[data-mode]").forEach(x => x.classList.toggle("on", x === b));
+    m.querySelector("#jJoin").classList.toggle("hide", mode !== "join");
+    m.querySelector("#jCreate").classList.toggle("hide", mode !== "create");
+  });
+  const cancel = m.querySelector("#jCancel"); if (cancel) cancel.onclick = () => { m.remove(); renderHeader(); };
+  m.querySelector("#jGo").onclick = async () => {
+    const err = m.querySelector("#jErr"); err.textContent = "";
+    const nameEl = m.querySelector("#jName");
+    const name = nameEl ? nameEl.value.trim() : S.name;
+    if (!name) { err.textContent = "Please enter your display name."; return; }
+    const btn = m.querySelector("#jGo"); btn.disabled = true;
+    try {
+      let c;
+      if (mode === "join") {
+        const code = m.querySelector("#jCode").value.trim();
+        if (!code) throw new Error("Enter a join code.");
+        c = await lookupClass(code);
+        if (!c) throw new Error("No class found with that code.");
+      } else {
+        const cname = m.querySelector("#jCname").value.trim();
+        if (!cname) throw new Error("Enter a class name.");
+        const school = m.querySelector("#jSchool").value.trim() || "Primary School";
+        const payload = { name: `${cname} (${school})`, school_name: school, join_code: genCode(cname) };
+        const { data, error } = await db.from("classes").insert(payload).select().single();
+        if (error) throw error;
+        c = data;
+      }
+      S.name = name; ls.set("sb_name", name);
+      addClassLocal(c); m.remove();
+      if (mode === "create") modal(`<h2>Class created 🎉</h2><p>Share this code with other parents:</p><h1 style="text-align:center;letter-spacing:2px">${esc(c.join_code)}</h1><button class="b" onclick="this.closest('.modal').remove()">Done</button>`);
+      await boot();
+    } catch (e) { err.textContent = e.message || "Something went wrong."; btn.disabled = false; }
+  };
+}
+
+function renderHeader() {
+  const sel = $("#classSel");
+  sel.innerHTML = S.classes.map(c => `<option value="${esc(c.id)}" ${c.id === S.current ? "selected" : ""}>${esc(c.name)}</option>`).join("")
+    + `<option value="__add">+ Add / Create class…</option>`;
+  sel.onchange = () => {
+    if (sel.value === "__add") { sel.value = S.current; joinModal(false); return; }
+    S.current = sel.value; persistClasses(); loadAll();
+  };
+}
+
+/* ---------- Data ---------- */
+async function loadAll() {
+  if (!S.current) return;
+  $("#view").innerHTML = `<div class="empty">Loading…</div>`;
+  const id = S.current;
+  const [ev, hw, ac, qp] = await Promise.all([
+    db.from("class_events").select("*").eq("class_id", id).order("event_date", { ascending: true }),
+    db.from("homework_items").select("*").eq("class_id", id).order("created_at", { ascending: false }),
+    db.from(ACTIVITY_TABLE).select("*").eq("class_id", id).order("created_at", { ascending: false }),
+    db.from("qa_posts").select("*").eq("class_id", id).order("created_at", { ascending: false })
+  ]);
+  const bad = [ev, hw, ac, qp].find(r => r.error);
+  if (bad) toast("Load error: " + bad.error.message);
+  S.events = ev.data || []; S.homework = hw.data || []; S.acts = ac.data || []; S.posts = qp.data || [];
+  S.replies = {};
+  if (S.posts.length) {
+    const { data } = await db.from("qa_replies").select("*").in("post_id", S.posts.map(p => p.id)).order("created_at", { ascending: true });
+    (data || []).forEach(r => (S.replies[r.post_id] ||= []).push(r));
+  }
+  render();
+}
+
+/* ---------- Rendering ---------- */
+function render() {
+  document.querySelectorAll("#nav button").forEach(b => b.classList.toggle("on", b.dataset.t === S.tab));
+  const v = $("#view");
+  if (S.tab === "today") v.innerHTML = viewToday();
+  else if (S.tab === "hw") v.innerHTML = viewHw();
+  else if (S.tab === "after") v.innerHTML = viewAfter();
+  else v.innerHTML = viewQa();
+}
+
+function evHtml(e) {
+  const d = e.event_date ? new Date(e.event_date + "T12:00:00") : null;
+  const bag = arr(e.bag_check_items);
+  return `<div class="ev"><div class="date">${d ? `<b>${d.getDate()}</b><span>${d.toLocaleDateString("en-IE", { month: "short" })}</span>` : "—"}</div>
+  <div><div><strong>${esc(e.title)}</strong> <span class="tag ${esc(e.category)}">${catLabel(e.category)}</span></div>
+  ${e.details ? `<div class="muted">${esc(e.details)}</div>` : ""}
+  ${bag.length ? `<div class="muted">🎒 ${esc(bag.join(", "))}</div>` : ""}
+  <div class="muted">${esc(fmtDate(e.event_date))}${e.posted_by ? " · " + esc(e.posted_by) : ""}</div></div></div>`;
+}
+const catLabel = c => ({ dress_code: "Dress Code", school_event: "School Event", money_raffle: "Raffles & Money" }[c] || "Event");
+
+function todayEvents() { return S.events.filter(e => e.event_date === localToday()); }
+
+function viewToday() {
+  const te = todayEvents();
+  const dress = te.filter(e => e.category === "dress_code");
+  const bag = (te[0]?.bag_check_items || "").split(/[,\n]/).map(s => s.trim()).filter(Boolean);
+  const card = `<div class="card pin"><div class="row sp"><h2>☀️ Today's Morning Check</h2><span class="muted">${esc(fmtDate(localToday()))}</span></div>
+    <strong>👕 Dress code</strong>
+    <div>${dress.length ? dress.map(e => esc(e.details || e.title)).join("; ") : `<span class="muted">Normal uniform</span>`}</div>
+    <h4>🎒 Bag check</h4>
+    ${bag.length ? `<ul class="chk">${bag.map(b => `<li>${esc(b)}</li>`).join("")}</ul>` : `<div class="muted">Nothing special to pack.</div>`}
+    <h4>📌 Events today</h4>
+    ${te.length ? `<ul class="chk">${te.map(e => `<li>${esc(e.title)}${e.details ? " – " + esc(e.details) : ""}</li>`).join("")}</ul>` : `<div class="muted">No events today.</div>`}
+    <div style="margin-top:12px"><button class="b wa" id="waBtn">Share to WhatsApp</button></div></div>`;
+  const filters = [["all", "All"], ["dress_code", "Dress Code"], ["school_event", "School Events"], ["money_raffle", "Raffles & Money"]];
+  const up = S.events.filter(e => e.event_date >= localToday() && (S.filter === "all" || e.category === S.filter));
+  return card + `<div class="row sp"><h3 style="margin:8px 0">Upcoming</h3><button class="b sm" id="addEv">+ Add Event</button></div>
+    <div class="pills">${filters.map(([k, l]) => `<button class="pill ${S.filter === k ? "on" : ""}" data-f="${k}">${l}</button>`).join("")}</div>
+    <div class="card">${up.length ? up.map(evHtml).join("") : `<div class="empty">No upcoming events.</div>`}</div>`;
+}
+
+function viewHw() {
+  const groups = {};
+  S.homework.forEach(h => { const w = h.week_label || "This week"; const s = h.subject || "General"; ((groups[w] ||= {})[s] ||= []).push(h); });
+  const body = Object.keys(groups).map(w => `<div class="card"><h3>${esc(w)}</h3>${Object.keys(groups[w]).map(s =>
+    `<h4>${esc(s)}</h4>${groups[w][s].map(h => `<label class="hw ${S.done[h.id] ? "done" : ""}"><input type="checkbox" data-hw="${esc(h.id)}" ${S.done[h.id] ? "checked" : ""}>
+      <div><span class="t">${esc(h.description)}</span>${h.due_date ? `<div class="muted">Due ${esc(fmtDate(h.due_date))}</div>` : ""}
+      ${h.image_url ? `<button type="button" class="b sec sm" data-img="${esc(h.image_url)}">📄 View sheet</button>` : ""}
+      ${h.posted_by ? `<div class="muted">${esc(h.posted_by)}</div>` : ""}</div></label>`).join("")}`).join("")}</div>`).join("");
+  return `<div class="row sp"><h3 style="margin:8px 0">Homework</h3><button class="b sm" id="addHw">+ Add Homework</button></div>` + (body || `<div class="empty">No homework yet.</div>`);
+}
+
+function actHtml(a) {
+  return `<div class="ev"><div><strong>${esc(a.title)}</strong>
+  ${a.day_time ? `<div class="muted">🕒 ${esc(a.day_time)}</div>` : ""}${a.location ? `<div class="muted">📍 ${esc(a.location)}</div>` : ""}
+  ${a.what_to_pack ? `<div class="muted">🎒 ${esc(a.what_to_pack)}</div>` : ""}${a.posted_by ? `<div class="muted">${esc(a.posted_by)}</div>` : ""}</div></div>`;
+}
+function viewAfter() {
+  const wk = S.acts.filter(a => !a.is_local_notice), loc = S.acts.filter(a => a.is_local_notice);
+  return `<div class="row sp"><h3 style="margin:8px 0">After-School</h3><button class="b sm" id="addAct">+ Add Activity</button></div>
+  <div class="card"><h3>Class / Child Weekly Activities</h3>${wk.length ? wk.map(actHtml).join("") : `<div class="empty">Nothing added yet.</div>`}</div>
+  <div class="card"><h3>Local Camps &amp; Extracurriculars</h3>${loc.length ? loc.map(actHtml).join("") : `<div class="empty">No local notices yet.</div>`}</div>`;
+}
+
+function viewQa() {
+  return `<div class="row sp"><h3 style="margin:8px 0">Parent Q&amp;A</h3><button class="b sm" id="addQ">+ Ask a Question</button></div>` +
+    (S.posts.length ? S.posts.map(p => {
+      const rs = S.replies[p.id] || [], solved = rs.some(r => r.is_answer);
+      return `<div class="card"><div class="row sp"><strong>${esc(p.question)}</strong>${solved ? `<span class="tag ans">Answered ✓</span>` : ""}</div>
+      <div class="muted">${esc(p.author || "")}</div>
+      ${rs.map(r => `<div class="reply ${r.is_answer ? "ok" : ""}"><div>${esc(r.body)}</div><div class="muted">${esc(r.author || "")}
+        ${r.is_answer ? `<span class="tag ans">Answered ✓</span>` : `<button class="b sec sm" data-ans="${esc(r.id)}">Mark Answered ✓</button>`}</div></div>`).join("")}
+      <div class="row" style="margin-top:8px"><input data-rin="${esc(p.id)}" placeholder="Write a reply…" style="flex:1;margin:0"><button class="b sm" data-rep="${esc(p.id)}">Reply</button></div></div>`;
+    }).join("") : `<div class="empty">No questions yet. Ask the first one!</div>`);
+}
+
+/* ---------- Inserts / modals ---------- */
+async function ins(table, rows, label) {
+  const { error } = await db.from(table).insert(rows);
+  if (error) { toast(`Couldn't save: ${error.message}`); return false; }
+  toast(label || "Saved ✓"); await loadAll(); return true;
+}
+
+function eventFields(e = {}) {
+  return `<label class="f">Title</label><input class="e-title" value="${esc(e.title)}">
+  <label class="f">Date</label><input class="e-date" type="date" value="${esc(e.event_date || localToday())}">
+  <label class="f">Type</label><select class="e-cat">${[["school_event", "School Event"], ["dress_code", "Dress Code"], ["money_raffle", "Raffles & Money"]].map(([k, l]) => `<option value="${k}" ${e.category === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+  <label class="f">Details</label><input class="e-det" value="${esc(e.details)}">
+  <label class="f">Bag check items (comma separated)</label><input class="e-bag" value="${esc((e.bag_check_items || '').split(/[,\n]/).map(s => s.trim()).filter(Boolean).join(", "))}">`;
+}
+function readEvent(el) {
+  const items = el.querySelector(".e-bag").value.trim();
+  return { class_id: S.current, title: el.querySelector(".e-title").value.trim(), event_date: el.querySelector(".e-date").value || null,
+    category: el.querySelector(".e-cat").value, details: el.querySelector(".e-det").value.trim(),
+    bag_check_items: items ? items.split(/[,\n]/).map(s => s.trim()).filter(Boolean).join(", ") : "", posted_by: S.name };
+}
+function hwFields(h = {}) {
+  return `<label class="f">Subject</label><input class="h-sub" value="${esc(h.subject)}" placeholder="Maths">
+  <label class="f">Homework</label><textarea class="h-desc" rows="2">${esc(h.description)}</textarea>
+  <label class="f">Week label</label><input class="h-week" value="${esc(h.week_label || weekLabel())}">
+  <label class="f">Due date</label><input class="h-due" type="date" value="${esc(h.due_date || "")}">`;
+}
+function weekLabel() {
+  const d = new Date(), day = (d.getDay() + 6) % 7; d.setDate(d.getDate() - day);
+  return "Week of " + d.toLocaleDateString("en-IE", { day: "numeric", month: "short" });
+}
+function readHw(el) {
+  return { class_id: S.current, subject: el.querySelector(".h-sub").value.trim(), description: el.querySelector(".h-desc").value.trim(),
+    week_label: el.querySelector(".h-week").value.trim() || weekLabel(), due_date: el.querySelector(".h-due").value || null, posted_by: S.name };
+}
+
+function addEventModal() {
+  const m = modal(`<h2>Add Event</h2>${eventFields()}<div class="row"><button class="b" id="ok">Save</button><button class="b sec" id="no">Cancel</button></div>`);
+  m.querySelector("#no").onclick = () => m.remove();
+  m.querySelector("#ok").onclick = async () => { const r = readEvent(m); if (!r.title) return toast("Add a title"); if (await ins("class_events", r)) m.remove(); };
+}
+function addHwModal() {
+  const m = modal(`<h2>Add Homework</h2>${hwFields()}<label class="f">Attach sheet photo (optional)</label><input type="file" id="hImg" accept="image/*">
+    <div class="row"><button class="b" id="ok">Save</button><button class="b sec" id="no">Cancel</button></div>`);
+  m.querySelector("#no").onclick = () => m.remove();
+  m.querySelector("#ok").onclick = async () => {
+    const r = readHw(m); if (!r.description) return toast("Add the homework");
+    const f = m.querySelector("#hImg").files[0];
+    if (f) {
+      try {
+        const blob = await compress(f), path = `${S.current}/${Date.now()}.jpg`;
+        const up = await db.storage.from(BUCKET).upload(path, blob, { contentType: "image/jpeg" });
+        if (up.error) throw up.error;
+        r.image_url = db.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+      } catch (e) { toast("Photo upload failed; saving without it"); }
+    }
+    if (await ins("homework_items", r)) m.remove();
+  };
+}
+function addActModal() {
+  const m = modal(`<h2>Add Activity</h2>
+    <label class="f">Name</label><input id="aT" placeholder="Swimming / Summer camp">
+    <label class="f">Day &amp; time</label><input id="aD" placeholder="Tuesdays 2:30pm">
+    <label class="f">Location</label><input id="aL">
+    <label class="f">What to pack</label><input id="aP" placeholder="Togs, towel">
+    <label class="f">Type</label><select id="aK"><option value="0">Class / child weekly activity</option><option value="1">Local camp / extracurricular</option></select>
+    <div class="row"><button class="b" id="ok">Save</button><button class="b sec" id="no">Cancel</button></div>`);
+  m.querySelector("#no").onclick = () => m.remove();
+  m.querySelector("#ok").onclick = async () => {
+    const t = m.querySelector("#aT").value.trim(); if (!t) return toast("Add a name");
+    if (await ins(ACTIVITY_TABLE, { class_id: S.current, title: t, day_time: m.querySelector("#aD").value.trim(), location: m.querySelector("#aL").value.trim(),
+      what_to_pack: m.querySelector("#aP").value.trim(), is_local_notice: m.querySelector("#aK").value === "1", posted_by: S.name })) m.remove();
+  };
+}
+function askModal() {
+  const m = modal(`<h2>Ask a question</h2><textarea id="qT" rows="3" placeholder="e.g. What time is the Halloween disco?"></textarea>
+    <div class="row"><button class="b" id="ok">Post</button><button class="b sec" id="no">Cancel</button></div>`);
+  m.querySelector("#no").onclick = () => m.remove();
+  m.querySelector("#ok").onclick = async () => { const q = m.querySelector("#qT").value.trim(); if (!q) return; if (await ins("qa_posts", { class_id: S.current, question: q, author: S.name })) m.remove(); };
+}
+
+/* ---------- WhatsApp ---------- */
+function shareWhatsApp() {
+  const te = todayEvents(), dress = te.filter(e => e.category === "dress_code");
+  const bag = [...new Set(te.flatMap(e => arr(e.bag_check_items)))];
+  const lines = [`🎒 SchoolBag – ${cls()?.name || ""}`, `☀️ Today's Morning Check (${fmtDate(localToday())})`,
+    `👕 Dress code: ${dress.length ? dress.map(e => e.details || e.title).join("; ") : "Normal uniform"}`,
+    `🎒 Bag check: ${bag.length ? bag.join(", ") : "Nothing special"}`,
+    `📌 Events: ${te.length ? te.map(e => e.title).join("; ") : "None"}`];
+  window.open("https://wa.me/?text=" + encodeURIComponent(lines.join("\n")), "_blank");
+}
+
+/* ---------- Scan ---------- */
+function compress(file) {
+  return new Promise((res, rej) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const sc = Math.min(1, 1400 / img.width), c = document.createElement("canvas");
+      c.width = Math.round(img.width * sc); c.height = Math.round(img.height * sc);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+      c.toBlob(b => b ? res(b) : rej(new Error("Compression failed")), "image/jpeg", 0.85);
+    };
+    img.onerror = () => rej(new Error("Couldn't read image"));
+    img.src = url;
+  });
+}
+const blobToDataUrl = b => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(b); });
+
+async function handleScan(files) {
+  if (!files.length) return;
+  const btn = $("#scanBtn"); btn.disabled = true; btn.textContent = "⏳ Reading your note…";
+  try {
+    const images = [];
+    for (const f of files) images.push(await blobToDataUrl(await compress(f)));
+    const { data, error } = await db.functions.invoke(SCAN_FUNCTION_SLUG, { body: { images } });
+    if (error) throw error;
+    reviewModal(data?.events || [], data?.homework || []);
+  } catch (e) { toast("Scan failed: " + (e.message || e)); }
+  finally { btn.disabled = false; btn.textContent = "📸 Magic Scan Note / Homework"; }
+}
+
+function reviewModal(events, homework) {
+  const m = modal(`<h2>Review &amp; Confirm</h2>
+    <p class="muted">Edit anything that looks wrong, remove what you don't need, then save.</p>
+    <h4>Events</h4><div id="rvE">${events.map(e => `<div class="rev" data-k="e">${eventFields(normEvent(e))}<button class="b red sm rm">Remove</button></div>`).join("") || `<div class="muted">None found.</div>`}</div>
+    <h4>Homework</h4><div id="rvH">${homework.map(h => `<div class="rev" data-k="h">${hwFields(h)}<button class="b red sm rm">Remove</button></div>`).join("") || `<div class="muted">None found.</div>`}</div>
+    <div class="row" style="margin-top:12px"><button class="b" id="ok">Confirm &amp; Save</button><button class="b sec" id="no">Cancel</button></div>`);
+  m.querySelectorAll(".rm").forEach(b => b.onclick = () => b.closest(".rev").remove());
+  m.querySelector("#no").onclick = () => m.remove();
+  m.querySelector("#ok").onclick = async () => {
+    const ev = [...m.querySelectorAll('.rev[data-k="e"]')].map(readEvent).filter(e => e.title);
+    const hw = [...m.querySelectorAll('.rev[data-k="h"]')].map(readHw).filter(h => h.description);
+    if (!ev.length && !hw.length) return toast("Nothing to save");
+    const btn = m.querySelector("#ok"); btn.disabled = true;
+    const results = await Promise.all([
+      ev.length ? db.from("class_events").insert(ev) : { error: null },
+      hw.length ? db.from("homework_items").insert(hw) : { error: null }]);
+    const err = results.find(r => r.error);
+    if (err) { toast("Couldn't save: " + err.error.message); btn.disabled = false; return; }
+    m.remove(); toast("Saved ✓"); loadAll();
+  };
+}
+function normEvent(e) {
+  const c = String(e.category || e.type || "").toLowerCase();
+  return { ...e, event_date: e.event_date || e.date, details: e.details || e.description || e.notes,
+    category: c.includes("dress") ? "dress_code" : (c.includes("money") || c.includes("raffle")) ? "money_raffle" : "school_event" };
+}
+
+/* ---------- Events wiring ---------- */
+$("#scanBtn").onclick = () => $("#scanInput").click();
+$("#camBtn").onclick = () => $("#scanInput").click();
+$("#galBtn").onclick = () => $("#galleryInput").click();
+for (const id of ["#scanInput", "#galleryInput"]) $(id).onchange = e => { handleScan([...e.target.files]); e.target.value = ""; };
+$("#nav").onclick = e => { const b = e.target.closest("button"); if (b) { S.tab = b.dataset.t; render(); window.scrollTo(0, 0); } };
+
+$("#view").addEventListener("click", async e => {
+  const t = e.target.closest("button, input[type=checkbox]"); if (!t) return;
+  if (t.id === "waBtn") shareWhatsApp();
+  else if (t.id === "addEv") addEventModal();
+  else if (t.id === "addHw") addHwModal();
+  else if (t.id === "addAct") addActModal();
+  else if (t.id === "addQ") askModal();
+  else if (t.dataset.f) { S.filter = t.dataset.f; render(); }
+  else if (t.dataset.img) { const l = document.createElement("div"); l.className = "light"; l.innerHTML = `<img src="${esc(t.dataset.img)}" alt="Homework sheet">`; l.onclick = () => l.remove(); document.body.append(l); }
+  else if (t.dataset.rep) {
+    const inp = document.querySelector(`[data-rin="${t.dataset.rep}"]`), body = inp.value.trim(); if (!body) return;
+    await ins("qa_replies", { post_id: t.dataset.rep, body, author: S.name, is_answer: false }, "Reply posted");
+  } else if (t.dataset.ans) {
+    const { error } = await db.from("qa_replies").update({ is_answer: true }).eq("id", t.dataset.ans);
+    if (error) toast(error.message); else loadAll();
+  }
+});
+$("#view").addEventListener("change", e => {
+  const id = e.target.dataset.hw; if (!id) return;
+  S.done[id] = e.target.checked; if (!e.target.checked) delete S.done[id];
+  ls.set("sb_hw_done", S.done); e.target.closest("label").classList.toggle("done", e.target.checked);
+});
+
+/* ---------- Boot ---------- */
+async function boot() {
+  if (!S.name || !S.classes.length) { renderHeader(); $("#view").innerHTML = ""; joinModal(true); return; }
+  if (!S.classes.find(c => c.id === S.current)) S.current = S.classes[0].id;
+  renderHeader(); await loadAll();
+}
+boot();
+</script>
+</body>
+</html>
