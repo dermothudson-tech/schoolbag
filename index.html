@@ -55,6 +55,7 @@ nav button span{display:block;font-size:20px}
 nav button.on{color:var(--g);font-weight:700}
 .fab{position:fixed;right:16px;bottom:84px;z-index:15}
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:50;display:flex;align-items:flex-end;justify-content:center}
+.modal.hide{display:none!important}
 .sheet{background:#fff;width:100%;max-width:640px;max-height:92vh;overflow:auto;border-radius:18px 18px 0 0;padding:16px}
 .sheet h2{margin-top:0}
 input,select,textarea{width:100%;font:inherit;padding:10px;border:1px solid var(--bd);border-radius:10px;margin:4px 0 10px;background:#fff}
@@ -101,6 +102,13 @@ img.th{max-width:100%;border-radius:10px;margin-top:6px}
   <div style="flex:1"><b>📲 Save SchoolBag to your home screen</b> for quick morning checks.</div>
   <button id="tipInstall" class="b sm hide" style="flex:0 0 auto;white-space:nowrap">Install</button>
   <div id="tipText" style="font-size:13px"><i>Tap Share → Add to Home Screen on iPhone, or Menu → Install App on Android.</i></div>
+</div>
+<div id="installGuideModal" class="modal hide">
+  <div class="sheet">
+    <h2>📲 Add SchoolBag to Your Home Screen</h2>
+    <div id="installGuidePlatform"></div>
+    <div class="row"><button class="b" onclick="document.querySelector('#installGuideModal').classList.add('hide')">Got it</button></div>
+  </div>
 </div>
 <div id="modalRoot"></div>
 
@@ -571,15 +579,46 @@ function showTip() {
   if (close) close.onclick = () => { ls.set("sb_tip_dismissed", true); tip.classList.add("hide"); };
   const installBtn = tip.querySelector("#tipInstall");
   if (installBtn) installBtn.onclick = async () => {
-    if (!deferredPrompt) return;
-    deferredPrompt.prompt();
-    const result = await deferredPrompt.userChoice;
-    if (result.outcome === "accepted") {
-      deferredPrompt = null;
-      tip.classList.add("hide");
-      ls.set("sb_tip_dismissed", true);
+    if (deferredPrompt) {
+      deferredPrompt.prompt();
+      const result = await deferredPrompt.userChoice;
+      if (result.outcome === "accepted") {
+        deferredPrompt = null;
+        tip.classList.add("hide");
+        ls.set("sb_tip_dismissed", true);
+      }
+    } else {
+      showInstallGuide();
     }
   };
+}
+
+function showInstallGuide() {
+  const isIOS = /iphone|ipad|ipod/.test(navigator.userAgent.toLowerCase());
+  const isAndroid = /android/.test(navigator.userAgent.toLowerCase());
+  const platform = document.querySelector("#installGuidePlatform");
+  if (isIOS) {
+    platform.innerHTML = `
+      <div class="card">
+        <h3>iPhone / iPad</h3>
+        <ol style="padding-left:20px;line-height:1.8">
+          <li>Tap the <strong>Share</strong> icon at the bottom of Safari</li>
+          <li>Scroll down and tap <strong>Add to Home Screen</strong></li>
+          <li>Tap <strong>Add</strong> to confirm</li>
+        </ol>
+      </div>`;
+  } else {
+    platform.innerHTML = `
+      <div class="card">
+        <h3>Android / Chrome</h3>
+        <ol style="padding-left:20px;line-height:1.8">
+          <li>Tap the <strong>⋮</strong> menu in the top-right corner</li>
+          <li>Tap <strong>Add to Home screen</strong> or <strong>Install app</strong></li>
+          <li>Confirm the installation</li>
+        </ol>
+      </div>`;
+  }
+  document.querySelector("#installGuideModal").classList.remove("hide");
 }
 boot();
 showTip();
