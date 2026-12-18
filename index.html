@@ -144,7 +144,8 @@ const S = {
   current: ls.get("sb_current", null),     // class id
   tab: "today", filter: "all",
   events: [], homework: [], acts: [], posts: [], replies: {},
-  done: ls.get("sb_hw_done", {})
+  done: ls.get("sb_hw_done", {}),
+  editing: null                             // {table, id} for current edit
 };
 const cls = () => S.classes.find(c => c.id === S.current);
 const today = () => new Date().toISOString().slice(0, 10);
@@ -282,9 +283,10 @@ function render() {
 
 function evHtml(e) {
   const d = e.event_date ? new Date(e.event_date + "T12:00:00") : null;
-  const bag = arr(e.bag_check_items);
+  const bag = (e.bag_check_items || "").split(/[,\n]/).map(s => s.trim()).filter(Boolean);
   return `<div class="ev"><div class="date">${d ? `<b>${d.getDate()}</b><span>${d.toLocaleDateString("en-IE", { month: "short" })}</span>` : "—"}</div>
-  <div><div><strong>${esc(e.title)}</strong> <span class="tag ${esc(e.category)}">${catLabel(e.category)}</span></div>
+  <div style="flex:1"><div class="row sp"><div><strong>${esc(e.title)}</strong> <span class="tag ${esc(e.category)}">${catLabel(e.category)}</span></div>
+  <div><button class="b red sm" data-del="ev" data-id="${esc(e.id)}" style="margin-left:4px">🗑️</button><button class="b sec sm" data-edit="ev" data-id="${esc(e.id)}">✏️</button></div></div>
   ${e.details ? `<div class="muted">${esc(e.details)}</div>` : ""}
   ${bag.length ? `<div class="muted">🎒 ${esc(bag.join(", "))}</div>` : ""}
   <div class="muted">${esc(fmtDate(e.event_date))}${e.posted_by ? " · " + esc(e.posted_by) : ""}</div></div></div>`;
@@ -317,14 +319,14 @@ function viewHw() {
   S.homework.forEach(h => { const w = h.week_label || "This week"; const s = h.subject || "General"; ((groups[w] ||= {})[s] ||= []).push(h); });
   const body = Object.keys(groups).map(w => `<div class="card"><h3>${esc(w)}</h3>${Object.keys(groups[w]).map(s =>
     `<h4>${esc(s)}</h4>${groups[w][s].map(h => `<label class="hw ${S.done[h.id] ? "done" : ""}"><input type="checkbox" data-hw="${esc(h.id)}" ${S.done[h.id] ? "checked" : ""}>
-      <div><span class="t">${esc(h.description)}</span>${h.due_date ? `<div class="muted">Due ${esc(fmtDate(h.due_date))}</div>` : ""}
+      <div><div class="row sp"><span class="t">${esc(h.description)}</span><div><button class="b red sm" data-del="hw" data-id="${esc(h.id)}" style="margin-left:4px">🗑️</button><button class="b sec sm" data-edit="hw" data-id="${esc(h.id)}">✏️</button></div></div>${h.due_date ? `<div class="muted">Due ${esc(fmtDate(h.due_date))}</div>` : ""}
       ${h.image_url ? `<button type="button" class="b sec sm" data-img="${esc(h.image_url)}">📄 View sheet</button>` : ""}
       ${h.posted_by ? `<div class="muted">${esc(h.posted_by)}</div>` : ""}</div></label>`).join("")}`).join("")}</div>`).join("");
   return `<div class="row sp"><h3 style="margin:8px 0">Homework</h3><button class="b sm" id="addHw">+ Add Homework</button></div>` + (body || `<div class="empty">No homework yet.</div>`);
 }
 
 function actHtml(a) {
-  return `<div class="ev"><div><strong>${esc(a.title)}</strong>
+  return `<div class="ev"><div style="flex:1"><div class="row sp"><strong>${esc(a.title)}</strong><div><button class="b red sm" data-del="act" data-id="${esc(a.id)}" style="margin-left:4px">🗑️</button><button class="b sec sm" data-edit="act" data-id="${esc(a.id)}">✏️</button></div></div>
   ${a.day_time ? `<div class="muted">🕒 ${esc(a.day_time)}</div>` : ""}${a.location ? `<div class="muted">📍 ${esc(a.location)}</div>` : ""}
   ${a.what_to_pack ? `<div class="muted">🎒 ${esc(a.what_to_pack)}</div>` : ""}${a.posted_by ? `<div class="muted">${esc(a.posted_by)}</div>` : ""}</div></div>`;
 }
@@ -382,42 +384,84 @@ function readHw(el) {
     week_label: el.querySelector(".h-week").value.trim() || weekLabel(), due_date: el.querySelector(".h-due").value || null, posted_by: S.name };
 }
 
-function addEventModal() {
-  const m = modal(`<h2>Add Event</h2>${eventFields()}<div class="row"><button class="b" id="ok">Save</button><button class="b sec" id="no">Cancel</button></div>`);
+function addEventModal(item) {
+  const m = modal(`<h2>${item ? "Edit Event" : "Add Event"}</h2>${eventFields(item)}<div class="row"><button class="b" id="ok">${item ? "Update" : "Save"}</button><button class="b sec" id="no">Cancel</button></div>`);
   m.querySelector("#no").onclick = () => m.remove();
-  m.querySelector("#ok").onclick = async () => { const r = readEvent(m); if (!r.title) return toast("Add a title"); if (await ins("class_events", r)) m.remove(); };
+  m.querySelector("#ok").onclick = async () => {
+    const r = readEvent(m); if (!r.title) return toast("Add a title");
+    const btn = m.querySelector("#ok");
+    btn.disabled = true; btn.textContent = "Saving…";
+    try {
+      if (item) {
+        const { error } = await db.from("class_events").update(r).eq("id", item.id);
+        if (error) throw error;
+        toast("Updated ✓");
+      } else {
+        const { error } = await db.from("class_events").insert(r);
+        if (error) throw error;
+        toast("Saved ✓");
+      }
+      m.remove(); await loadAll();
+    } catch (e) { toast("Error: " + e.message); btn.disabled = false; btn.textContent = item ? "Update" : "Save"; }
+  };
 }
-function addHwModal() {
-  const m = modal(`<h2>Add Homework</h2>${hwFields()}<label class="f">Attach sheet photo (optional)</label><input type="file" id="hImg" accept="image/*">
-    <div class="row"><button class="b" id="ok">Save</button><button class="b sec" id="no">Cancel</button></div>`);
+
+function addHwModal(item) {
+  const m = modal(`<h2>${item ? "Edit Homework" : "Add Homework"}</h2>${hwFields(item)}<label class="f">Attach sheet photo (optional)</label><input type="file" id="hImg" accept="image/*">
+    <div class="row"><button class="b" id="ok">${item ? "Update" : "Save"}</button><button class="b sec" id="no">Cancel</button></div>`);
   m.querySelector("#no").onclick = () => m.remove();
   m.querySelector("#ok").onclick = async () => {
     const r = readHw(m); if (!r.description) return toast("Add the homework");
-    const f = m.querySelector("#hImg").files[0];
-    if (f) {
-      try {
-        const blob = await compress(f), path = `${S.current}/${Date.now()}.jpg`;
-        const up = await db.storage.from(BUCKET).upload(path, blob, { contentType: "image/jpeg" });
-        if (up.error) throw up.error;
-        r.image_url = db.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
-      } catch (e) { toast("Photo upload failed; saving without it"); }
-    }
-    if (await ins("homework_items", r)) m.remove();
+    const btn = m.querySelector("#ok"); btn.disabled = true; btn.textContent = "Saving…";
+    try {
+      const f = m.querySelector("#hImg").files[0];
+      if (f) {
+        try {
+          const blob = await compress(f), path = `${S.current}/${Date.now()}.jpg`;
+          const up = await db.storage.from(BUCKET).upload(path, blob, { contentType: "image/jpeg" });
+          if (up.error) throw up.error;
+          r.image_url = db.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+        } catch (e) { toast("Photo upload failed; saving without it"); }
+      }
+      if (item) {
+        const { error } = await db.from("homework_items").update(r).eq("id", item.id);
+        if (error) throw error;
+        toast("Updated ✓");
+      } else {
+        const { error } = await db.from("homework_items").insert(r);
+        if (error) throw error;
+        toast("Saved ✓");
+      }
+      m.remove(); await loadAll();
+    } catch (e) { toast("Error: " + e.message); btn.disabled = false; btn.textContent = item ? "Update" : "Save"; }
   };
 }
-function addActModal() {
-  const m = modal(`<h2>Add Activity</h2>
-    <label class="f">Name</label><input id="aT" placeholder="Swimming / Summer camp">
-    <label class="f">Day &amp; time</label><input id="aD" placeholder="Tuesdays 2:30pm">
-    <label class="f">Location</label><input id="aL">
-    <label class="f">What to pack</label><input id="aP" placeholder="Togs, towel">
-    <label class="f">Type</label><select id="aK"><option value="0">Class / child weekly activity</option><option value="1">Local camp / extracurricular</option></select>
-    <div class="row"><button class="b" id="ok">Save</button><button class="b sec" id="no">Cancel</button></div>`);
+function addActModal(item) {
+  const m = modal(`<h2>${item ? "Edit Activity" : "Add Activity"}</h2>
+    <label class="f">Name</label><input id="aT" placeholder="Swimming / Summer camp" value="${item ? esc(item.title) : ""}">
+    <label class="f">Day &amp; time</label><input id="aD" placeholder="Tuesdays 2:30pm" value="${item ? esc(item.day_time || "") : ""}">
+    <label class="f">Location</label><input id="aL" value="${item ? esc(item.location || "") : ""}">
+    <label class="f">What to pack</label><input id="aP" placeholder="Togs, towel" value="${item ? esc(item.what_to_pack || "") : ""}">
+    <label class="f">Type</label><select id="aK"><option value="0" ${(item?.is_local_notice) ? "" : "selected"}>Class / child weekly activity</option><option value="1" ${(item?.is_local_notice) ? "selected" : ""}>Local camp / extracurricular</option></select>
+    <div class="row"><button class="b" id="ok">${item ? "Update" : "Save"}</button><button class="b sec" id="no">Cancel</button></div>`);
   m.querySelector("#no").onclick = () => m.remove();
   m.querySelector("#ok").onclick = async () => {
     const t = m.querySelector("#aT").value.trim(); if (!t) return toast("Add a name");
-    if (await ins(ACTIVITY_TABLE, { class_id: S.current, title: t, day_time: m.querySelector("#aD").value.trim(), location: m.querySelector("#aL").value.trim(),
-      what_to_pack: m.querySelector("#aP").value.trim(), is_local_notice: m.querySelector("#aK").value === "1", posted_by: S.name })) m.remove();
+    const btn = m.querySelector("#ok"); btn.disabled = true; btn.textContent = "Saving…";
+    try {
+      const r = { class_id: S.current, title: t, day_time: m.querySelector("#aD").value.trim(), location: m.querySelector("#aL").value.trim(),
+        what_to_pack: m.querySelector("#aP").value.trim(), is_local_notice: m.querySelector("#aK").value === "1", posted_by: S.name };
+      if (item) {
+        const { error } = await db.from(ACTIVITY_TABLE).update(r).eq("id", item.id);
+        if (error) throw error;
+        toast("Updated ✓");
+      } else {
+        const { error } = await db.from(ACTIVITY_TABLE).insert(r);
+        if (error) throw error;
+        toast("Saved ✓");
+      }
+      m.remove(); await loadAll();
+    } catch (e) { toast("Error: " + e.message); btn.disabled = false; btn.textContent = item ? "Update" : "Save"; }
   };
 }
 function askModal() {
@@ -530,6 +574,22 @@ $("#view").addEventListener("click", async e => {
   else if (t.id === "addQ") askModal();
   else if (t.dataset.f) { S.filter = t.dataset.f; render(); }
   else if (t.dataset.img) { const l = document.createElement("div"); l.className = "light"; l.innerHTML = `<img src="${esc(t.dataset.img)}" alt="Homework sheet">`; l.onclick = () => l.remove(); document.body.append(l); }
+  else if (t.dataset.edit) {
+    const type = t.dataset.edit, id = t.dataset.id;
+    if (type === "ev") { const item = S.events.find(x => x.id === id); if (item) addEventModal(item); }
+    else if (type === "hw") { const item = S.homework.find(x => x.id === id); if (item) addHwModal(item); }
+    else if (type === "act") { const item = S.acts.find(x => x.id === id); if (item) addActModal(item); }
+  }
+  else if (t.dataset.del) {
+    if (!confirm("Remove this item?")) return;
+    const type = t.dataset.del, id = t.dataset.id;
+    try {
+      const table = type === "ev" ? "class_events" : (type === "hw" ? "homework_items" : ACTIVITY_TABLE);
+      const { error } = await db.from(table).delete().eq("id", id);
+      if (error) throw error;
+      toast("Deleted ✓"); await loadAll();
+    } catch (e) { toast("Error: " + e.message); }
+  }
   else if (t.dataset.rep) {
     const inp = document.querySelector(`[data-rin="${t.dataset.rep}"]`), body = inp.value.trim(); if (!body) return;
     await ins("qa_replies", { post_id: t.dataset.rep, body, author: S.name, is_answer: false }, "Reply posted");
