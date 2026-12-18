@@ -73,11 +73,21 @@ label.f{font-size:13px;color:var(--mu);font-weight:600}
 .chatEmpty{text-align:center;color:var(--mu);padding:40px 16px;display:flex;align-items:center;justify-content:center;height:100%}
 .chatBubble{display:flex;gap:8px;align-items:flex-end;margin-bottom:4px}
 .chatBubble.own{justify-content:flex-end}
+.chatCol{max-width:80%;min-width:0}
 .chatBubble.own .msg{background:var(--g);color:#fff;border-radius:16px 16px 4px 16px}
 .chatBubble.other .msg{background:#e5efe9;color:var(--tx);border-radius:16px 16px 16px 4px}
-.msg{padding:8px 12px;border-radius:16px;max-width:80%;word-wrap:break-word}
+.msg{min-width:140px;max-width:100%;padding:10px 14px;border-radius:16px;word-wrap:break-word;overflow-wrap:anywhere}
+.msgText{font-size:15px;color:#ffffff;line-height:1.35}
+.chatBubble.other .msgText{color:var(--tx)}
 .chatBubble .author{font-size:12px;color:var(--mu);margin-bottom:4px}
-.chatTime{font-size:11px;color:var(--mu)}
+.chatMeta{display:flex;align-items:center;justify-content:flex-end;gap:4px;margin-top:4px}
+.chatTime{font-size:11px;color:var(--mu);margin-right:auto}
+.chatBubble.own .chatTime{color:rgba(255,255,255,0.8)}
+.chatAct{font-size:12px;padding:2px 4px;width:auto;background:transparent;border:none;cursor:pointer;line-height:1}
+.dupBadge{display:inline-block;background:#fdecc8;color:#7a4b00;border:1px solid var(--am);border-radius:999px;font-size:12px;font-weight:700;padding:2px 10px}
+.rev.dup{border-color:var(--am);background:#fffaf0}
+.rev .keep{display:flex;align-items:center;gap:6px;font-size:14px;font-weight:600;margin-bottom:6px}
+.rev .keep input{width:auto;margin:0}
 .chatInput{position:fixed;bottom:64px;left:0;right:0;display:flex;gap:8px;padding:12px;border-top:1px solid var(--bd);background:#fff;z-index:19;padding-bottom:calc(12px + env(safe-area-inset-bottom));max-width:640px;margin:0 auto;width:100%}
 .chatInput input{flex:1;margin:0}
 .chatInput button{flex:0 0 auto;margin:0}
@@ -467,12 +477,14 @@ function viewChat() {
   return `<div class="chatContainer"><div class="chatMessages">${msgs.map(m => {
     const isOwn = m.author === S.name;
     return `<div class="chatBubble ${isOwn ? "own" : "other"}">
-      <div>
+      <div class="chatCol">
         ${!isOwn ? `<div class="author">${esc(m.author)}</div>` : ""}
-        <div class="msg" style="position:relative">
-          <div>${esc(m.message)}</div>
-          <div class="chatTime">${esc(fmtTime(m.created_at))}</div>
-          ${isOwn ? `<div style="position:absolute;right:4px;top:4px"><button class="b red sm" data-del="chat" data-id="${esc(m.id)}" style="margin-left:2px">🗑️</button><button class="b sec sm" data-edit="chat" data-id="${esc(m.id)}">✏️</button></div>` : ""}
+        <div class="msg">
+          <div class="msgText">${esc(m.message)}</div>
+          <div class="chatMeta">
+            <span class="chatTime">${esc(fmtTime(m.created_at))}</span>
+            ${isOwn ? `<button class="chatAct" title="Edit" data-edit="chat" data-id="${esc(m.id)}">✏️</button><button class="chatAct" title="Delete" data-del="chat" data-id="${esc(m.id)}">🗑️</button>` : ""}
+          </div>
         </div>
       </div>
     </div>`;
@@ -810,17 +822,55 @@ async function handleScan(files) {
   finally { btn.disabled = false; btn.textContent = "📸 Magic Scan Note / Homework"; }
 }
 
-function reviewModal(events, homework) {
+const STOP = new Set(["the","and","for","with","from","school","class","day","will","are","our","your","please","pm","am"]);
+const words = t => new Set(String(t || "").toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 2 && !STOP.has(w)));
+const sharedWords = (a, b) => { const A = words(a), B = words(b); return { n: [...A].filter(w => B.has(w)).length, min: Math.min(A.size, B.size) }; };
+const dayDiff = (a, b) => (a && b) ? Math.abs(Math.round((new Date(a + "T12:00:00") - new Date(b + "T12:00:00")) / 864e5)) : Infinity;
+
+function findDupEvent(e, existing) {
+  return existing.find(x => {
+    const d = dayDiff(e.event_date, x.event_date);
+    return d === 0 || (d <= 1 && sharedWords(e.title, x.title).n > 0);
+  });
+}
+function findDupHw(h, existing) {
+  const sub = String(h.subject || "").trim().toLowerCase();
+  return existing.find(x => {
+    if (String(x.subject || "").trim().toLowerCase() !== sub) return false;
+    if (h.due_date && x.due_date && h.due_date === x.due_date) return true;
+    const { n, min } = sharedWords(h.description, x.description);
+    return n >= 2 && n / min >= 0.6;
+  });
+}
+
+async function reviewModal(events, homework) {
+  let existingEv = S.events, existingHw = S.homework;
+  try {
+    const [e, h] = await Promise.all([
+      db.from("class_events").select("*").eq("class_id", S.current),
+      db.from("homework_items").select("*").eq("class_id", S.current)]);
+    if (!e.error && e.data) existingEv = e.data;
+    if (!h.error && h.data) existingHw = h.data;
+  } catch (_) { /* fall back to loaded state */ }
+
+  const head = dup => `${dup ? `<span class="dupBadge">⚠️ Already posted by ${esc(dup.posted_by || "another parent")}</span>` : ""}
+    <label class="keep"><input type="checkbox" class="rv-keep" ${dup ? "" : "checked"}> Save this</label>`;
+  const evCard = e => { const n = normEvent(e), dup = findDupEvent(n, existingEv);
+    return `<div class="rev ${dup ? "dup" : ""}" data-k="e">${head(dup)}${eventFields(n)}<button class="b red sm rm">Remove</button></div>`; };
+  const hwCard = h => { const dup = findDupHw(h, existingHw);
+    return `<div class="rev ${dup ? "dup" : ""}" data-k="h">${head(dup)}${hwFields(h)}<button class="b red sm rm">Remove</button></div>`; };
+
   const m = modal(`<h2>Review &amp; Confirm</h2>
-    <p class="muted">Edit anything that looks wrong, remove what you don't need, then save.</p>
-    <h4>Events</h4><div id="rvE">${events.map(e => `<div class="rev" data-k="e">${eventFields(normEvent(e))}<button class="b red sm rm">Remove</button></div>`).join("") || `<div class="muted">None found.</div>`}</div>
-    <h4>Homework</h4><div id="rvH">${homework.map(h => `<div class="rev" data-k="h">${hwFields(h)}<button class="b red sm rm">Remove</button></div>`).join("") || `<div class="muted">None found.</div>`}</div>
+    <p class="muted">Edit anything that looks wrong, remove what you don't need, then save. Items already posted by another parent are unchecked.</p>
+    <h4>Events</h4><div id="rvE">${events.map(evCard).join("") || `<div class="muted">None found.</div>`}</div>
+    <h4>Homework</h4><div id="rvH">${homework.map(hwCard).join("") || `<div class="muted">None found.</div>`}</div>
     <div class="row" style="margin-top:12px"><button class="b" id="ok">Confirm &amp; Save</button><button class="b sec" id="no">Cancel</button></div>`);
   m.querySelectorAll(".rm").forEach(b => b.onclick = () => b.closest(".rev").remove());
   m.querySelector("#no").onclick = () => m.remove();
   m.querySelector("#ok").onclick = async () => {
-    const ev = [...m.querySelectorAll('.rev[data-k="e"]')].map(readEvent).filter(e => e.title);
-    const hw = [...m.querySelectorAll('.rev[data-k="h"]')].map(readHw).filter(h => h.description);
+    const kept = k => [...m.querySelectorAll(`.rev[data-k="${k}"]`)].filter(el => el.querySelector(".rv-keep").checked);
+    const ev = kept("e").map(readEvent).filter(e => e.title);
+    const hw = kept("h").map(readHw).filter(h => h.description);
     if (!ev.length && !hw.length) return toast("Nothing to save");
     const btn = m.querySelector("#ok"); btn.disabled = true;
     const results = await Promise.all([
