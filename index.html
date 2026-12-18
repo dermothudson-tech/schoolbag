@@ -70,7 +70,7 @@ label.f{font-size:13px;color:var(--mu);font-weight:600}
 img.th{max-width:100%;border-radius:10px;margin-top:6px}
 .light{position:fixed;inset:0;background:rgba(0,0,0,.9);z-index:99;display:flex;align-items:center;justify-content:center}
 .light img{max-width:95%;max-height:95%}
-.tip{position:fixed;bottom:76px;left:0;right:0;background:#1f7a5c;color:#fff;padding:12px 14px;padding-top:12px;padding-bottom:calc(12px + env(safe-area-inset-bottom));margin:0;z-index:19;font-size:14px;line-height:1.4;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.tip{position:fixed;bottom:76px;left:0;right:0;background:#1f7a5c;color:#fff;padding:12px 14px;padding-top:12px;padding-bottom:calc(12px + env(safe-area-inset-bottom));margin:0;z-index:19;font-size:14px;line-height:1.4;display:flex;gap:10px;align-items:center;flex-wrap:wrap;cursor:pointer;user-select:none}
 .tip button{background:none;border:0;color:#fff;padding:0;font-size:18px;flex:0 0 auto;cursor:pointer}
 .tip b{display:block}
 .tip .b.sm{background:rgba(255,255,255,.25);border:1px solid rgba(255,255,255,.4);color:#fff;padding:6px 12px;font-size:13px;margin:0}
@@ -101,9 +101,7 @@ img.th{max-width:100%;border-radius:10px;margin-top:6px}
 </nav>
 <div id="tip" class="tip hide">
   <button id="tipClose">✕</button>
-  <div style="flex:1"><b>📲 Save SchoolBag to your home screen</b> for quick morning checks.</div>
-  <button id="tipInstall" class="b sm hide" style="flex:0 0 auto;white-space:nowrap">Install</button>
-  <div id="tipText" style="font-size:13px"><i>Tap Share → Add to Home Screen on iPhone, or Menu → Install App on Android.</i></div>
+  <div style="flex:1"><b>📲 Save SchoolBag to your home screen</b> for quick morning checks. Tap anywhere to get started.</div>
 </div>
 <div id="installGuideModal" class="modal hide">
   <div class="sheet">
@@ -706,10 +704,16 @@ function showTip() {
   const tipDismissed = ls.get("sb_tip_dismissed", false);
   const tip = $("#tip");
   if (!isStandalone && !tipDismissed) tip.classList.remove("hide");
+  
   const close = tip.querySelector("#tipClose");
-  if (close) close.onclick = () => { ls.set("sb_tip_dismissed", true); tip.classList.add("hide"); };
-  const installBtn = tip.querySelector("#tipInstall");
-  if (installBtn) installBtn.onclick = async () => {
+  if (close) close.onclick = e => { 
+    e.stopPropagation();
+    ls.set("sb_tip_dismissed", true); 
+    tip.classList.add("hide"); 
+  };
+  
+  tip.onclick = async e => {
+    if (e.target.closest("#tipClose")) return;
     if (deferredPrompt) {
       deferredPrompt.prompt();
       const result = await deferredPrompt.userChoice;
@@ -726,27 +730,44 @@ function showTip() {
 
 function showInstallGuide() {
   const isIOS = /iphone|ipad|ipod/.test(navigator.userAgent.toLowerCase());
-  const isAndroid = /android/.test(navigator.userAgent.toLowerCase());
   const platform = document.querySelector("#installGuidePlatform");
   if (isIOS) {
     platform.innerHTML = `
       <div class="card">
-        <h3>iPhone / iPad</h3>
-        <ol style="padding-left:20px;line-height:1.8">
-          <li>Tap the <strong>Share</strong> icon at the bottom of Safari</li>
-          <li>Scroll down and tap <strong>Add to Home Screen</strong></li>
-          <li>Tap <strong>Add</strong> to confirm</li>
-        </ol>
+        <h3>iPhone / iPad Safari</h3>
+        <div style="display:flex;flex-direction:column;gap:12px">
+          <div style="display:flex;gap:12px;align-items:flex-start">
+            <div style="font-size:24px;flex:0 0 auto">1️⃣</div>
+            <div><strong>Tap the Share button</strong><br><span class="muted">The arrow icon at the bottom of your screen</span></div>
+          </div>
+          <div style="display:flex;gap:12px;align-items:flex-start">
+            <div style="font-size:24px;flex:0 0 auto">2️⃣</div>
+            <div><strong>Scroll down & tap Add to Home Screen</strong><br><span class="muted">You may need to scroll down in the menu</span></div>
+          </div>
+          <div style="display:flex;gap:12px;align-items:flex-start">
+            <div style="font-size:24px;flex:0 0 auto">3️⃣</div>
+            <div><strong>Tap Add to confirm</strong><br><span class="muted">SchoolBag will appear on your home screen</span></div>
+          </div>
+        </div>
       </div>`;
   } else {
     platform.innerHTML = `
       <div class="card">
-        <h3>Android / Chrome</h3>
-        <ol style="padding-left:20px;line-height:1.8">
-          <li>Tap the <strong>⋮</strong> menu in the top-right corner</li>
-          <li>Tap <strong>Add to Home screen</strong> or <strong>Install app</strong></li>
-          <li>Confirm the installation</li>
-        </ol>
+        <h3>Android Chrome</h3>
+        <div style="display:flex;flex-direction:column;gap:12px">
+          <div style="display:flex;gap:12px;align-items:flex-start">
+            <div style="font-size:24px;flex:0 0 auto">1️⃣</div>
+            <div><strong>Tap the Menu button (⋮)</strong><br><span class="muted">Three dots in the top-right corner of Chrome</span></div>
+          </div>
+          <div style="display:flex;gap:12px;align-items:flex-start">
+            <div style="font-size:24px;flex:0 0 auto">2️⃣</div>
+            <div><strong>Tap "Add to Home screen" or "Install app"</strong><br><span class="muted">The option name may vary by device</span></div>
+          </div>
+          <div style="display:flex;gap:12px;align-items:flex-start">
+            <div style="font-size:24px;flex:0 0 auto">3️⃣</div>
+            <div><strong>Confirm the installation</strong><br><span class="muted">SchoolBag will appear on your home screen</span></div>
+          </div>
+        </div>
       </div>`;
   }
   document.querySelector("#installGuideModal").classList.remove("hide");
