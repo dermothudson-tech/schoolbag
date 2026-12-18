@@ -68,9 +68,10 @@ label.f{font-size:13px;color:var(--mu);font-weight:600}
 img.th{max-width:100%;border-radius:10px;margin-top:6px}
 .light{position:fixed;inset:0;background:rgba(0,0,0,.9);z-index:99;display:flex;align-items:center;justify-content:center}
 .light img{max-width:95%;max-height:95%}
-.tip{position:fixed;bottom:76px;left:0;right:0;background:#1f7a5c;color:#fff;padding:12px 14px;padding-top:12px;padding-bottom:calc(12px + env(safe-area-inset-bottom));margin:0;z-index:19;font-size:14px;line-height:1.4;display:flex;gap:10px;align-items:flex-start}
+.tip{position:fixed;bottom:76px;left:0;right:0;background:#1f7a5c;color:#fff;padding:12px 14px;padding-top:12px;padding-bottom:calc(12px + env(safe-area-inset-bottom));margin:0;z-index:19;font-size:14px;line-height:1.4;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .tip button{background:none;border:0;color:#fff;padding:0;font-size:18px;flex:0 0 auto;cursor:pointer}
 .tip b{display:block}
+.tip .b.sm{background:rgba(255,255,255,.25);border:1px solid rgba(255,255,255,.4);color:#fff;padding:6px 12px;font-size:13px;margin:0}
 .hide{display:none!important}
 </style>
 </head>
@@ -97,7 +98,9 @@ img.th{max-width:100%;border-radius:10px;margin-top:6px}
 </nav>
 <div id="tip" class="tip hide">
   <button id="tipClose">✕</button>
-  <div><b>📲 Save SchoolBag to your home screen</b> for quick morning checks. <i>Tap Share → Add to Home Screen on iPhone, or Menu → Install App on Android.</i></div>
+  <div style="flex:1"><b>📲 Save SchoolBag to your home screen</b> for quick morning checks.</div>
+  <button id="tipInstall" class="b sm hide" style="flex:0 0 auto;white-space:nowrap">Install</button>
+  <div id="tipText" style="font-size:13px"><i>Tap Share → Add to Home Screen on iPhone, or Menu → Install App on Android.</i></div>
 </div>
 <div id="modalRoot"></div>
 
@@ -514,6 +517,26 @@ $("#view").addEventListener("change", e => {
 });
 
 /* ---------- Boot ---------- */
+let deferredPrompt = null;
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('./sw.js').catch(err => console.log('SW registration failed:', err));
+}
+
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault();
+  deferredPrompt = e;
+  const installBtn = $("#tipInstall");
+  if (installBtn) installBtn.classList.remove("hide");
+});
+
+window.addEventListener('appinstalled', () => {
+  deferredPrompt = null;
+  const tip = $("#tip");
+  if (tip) tip.classList.add("hide");
+  ls.set("sb_tip_dismissed", true);
+});
+
 async function boot() {
   if (!S.name || !S.classes.length) { renderHeader(); $("#view").innerHTML = ""; joinModal(true); return; }
   if (!S.classes.find(c => c.id === S.current)) S.current = S.classes[0].id;
@@ -526,6 +549,17 @@ function showTip() {
   if (!isStandalone && !tipDismissed) tip.classList.remove("hide");
   const close = tip.querySelector("#tipClose");
   if (close) close.onclick = () => { ls.set("sb_tip_dismissed", true); tip.classList.add("hide"); };
+  const installBtn = tip.querySelector("#tipInstall");
+  if (installBtn) installBtn.onclick = async () => {
+    if (!deferredPrompt) return;
+    deferredPrompt.prompt();
+    const result = await deferredPrompt.userChoice;
+    if (result.outcome === "accepted") {
+      deferredPrompt = null;
+      tip.classList.add("hide");
+      ls.set("sb_tip_dismissed", true);
+    }
+  };
 }
 boot();
 showTip();
