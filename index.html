@@ -19,6 +19,7 @@ body{margin:0;font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;b
 header{position:sticky;top:0;z-index:20;background:var(--g);color:#fff;padding:10px 14px;display:flex;gap:10px;align-items:center;padding-top:calc(10px + env(safe-area-inset-top))}
 header h1{font-size:18px;margin:0;flex:0 0 auto}
 header select{flex:1;min-width:0;padding:8px;border-radius:10px;border:0;font-size:15px;background:#fff;color:var(--tx)}
+header button{padding:6px 10px;font-size:14px;flex:0 0 auto}
 main{max-width:640px;margin:0 auto;padding:12px}
 .scan{width:100%;border:0;border-radius:var(--r);background:var(--am);color:#2b1c00;font-size:18px;font-weight:700;padding:16px;box-shadow:0 3px 8px rgba(0,0,0,.15);cursor:pointer}
 .scan:disabled{opacity:.6}
@@ -80,6 +81,7 @@ img.th{max-width:100%;border-radius:10px;margin-top:6px}
 <header>
   <h1>🎒 SchoolBag</h1>
   <select id="classSel" aria-label="Switch class"></select>
+  <button id="profileBtn" class="b sm" title="Profile & Settings">👤</button>
 </header>
 <main>
   <input type="file" id="scanInput" accept="image/*" capture="environment" class="hide">
@@ -471,6 +473,74 @@ function askModal() {
   m.querySelector("#ok").onclick = async () => { const q = m.querySelector("#qT").value.trim(); if (!q) return; if (await ins("qa_posts", { class_id: S.current, question: q, author: S.name })) m.remove(); };
 }
 
+function profileModal() {
+  let mode = "edit";
+  const m = modal(`<h2>👤 Profile & Settings</h2>
+    <div class="row" style="margin-bottom:8px">
+      <button class="pill on" data-mode="edit">Edit Name</button>
+      <button class="pill" data-mode="class">Add Class</button>
+    </div>
+    <div id="pEdit">
+      <label class="f">Your display name</label><input id="pName" value="${esc(S.name)}">
+      <p class="muted">This name appears on all your posts and homework.</p>
+      <div class="row"><button class="b" id="pSave">Save Name</button><button class="b sec" id="pClose">Done</button></div>
+    </div>
+    <div id="pClass" class="hide">
+      <label class="f">Join code for new class</label><input id="pCode" placeholder="LEIXLIP-2B" autocapitalize="characters">
+      <label class="f">Or create a new class:</label><input id="pCname" placeholder="2nd Class – Ms Murphy">
+      <label class="f">School name</label><input id="pSchool" placeholder="Scoil Naomh Mhuire">
+      <div class="err" id="pErr"></div>
+      <div class="row"><button class="b" id="pAdd">Add / Create</button><button class="b sec" id="pClose2">Cancel</button></div>
+    </div>`);
+  
+  m.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => {
+    mode = b.dataset.mode;
+    m.querySelectorAll("[data-mode]").forEach(x => x.classList.toggle("on", x === b));
+    m.querySelector("#pEdit").classList.toggle("hide", mode !== "edit");
+    m.querySelector("#pClass").classList.toggle("hide", mode !== "class");
+  });
+  
+  m.querySelector("#pClose").onclick = () => m.remove();
+  m.querySelector("#pClose2").onclick = () => m.remove();
+  
+  m.querySelector("#pSave").onclick = () => {
+    const name = m.querySelector("#pName").value.trim();
+    if (!name) return toast("Enter your display name");
+    S.name = name;
+    ls.set("sb_name", name);
+    toast("Name updated ✓");
+    m.remove();
+  };
+  
+  m.querySelector("#pAdd").onclick = async () => {
+    const err = m.querySelector("#pErr"); err.textContent = "";
+    const code = m.querySelector("#pCode").value.trim();
+    const cname = m.querySelector("#pCname").value.trim();
+    const btn = m.querySelector("#pAdd"); btn.disabled = true;
+    
+    try {
+      let c;
+      if (code) {
+        c = await lookupClass(code);
+        if (!c) throw new Error("No class found with that code.");
+      } else if (cname) {
+        const school = m.querySelector("#pSchool").value.trim() || "Primary School";
+        const payload = { name: `${cname} (${school})`, school_name: school, join_code: genCode(cname) };
+        const { data, error } = await db.from("classes").insert(payload).select().single();
+        if (error) throw error;
+        c = data;
+      } else {
+        throw new Error("Enter a code or class name.");
+      }
+      addClassLocal(c);
+      renderHeader();
+      m.remove();
+      if (!code) modal(`<h2>Class created 🎉</h2><p>Share this code with other parents:</p><h1 style="text-align:center;letter-spacing:2px">${esc(c.join_code)}</h1><button class="b" onclick="this.closest('.modal').remove()">Done</button>`);
+      await loadAll();
+    } catch (e) { err.textContent = e.message || "Something went wrong."; btn.disabled = false; }
+  };
+}
+
 /* ---------- WhatsApp ---------- */
 function shareWhatsApp() {
   const te = todayEvents(), dress = te.filter(e => e.category === "dress_code");
@@ -562,6 +632,7 @@ function normEvent(e) {
 $("#scanBtn").onclick = () => $("#scanInput").click();
 $("#camBtn").onclick = () => $("#scanInput").click();
 $("#galBtn").onclick = () => $("#galleryInput").click();
+$("#profileBtn").onclick = () => profileModal();
 for (const id of ["#scanInput", "#galleryInput"]) $(id).onchange = e => { handleScan([...e.target.files]); e.target.value = ""; };
 $("#nav").onclick = e => { const b = e.target.closest("button"); if (b) { S.tab = b.dataset.t; render(); window.scrollTo(0, 0); } };
 
