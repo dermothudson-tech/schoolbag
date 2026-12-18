@@ -444,17 +444,37 @@ function compress(file) {
     img.src = url;
   });
 }
-const blobToDataUrl = b => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(b); });
+const blobToBase64 = b => new Promise(r => { const f = new FileReader(); f.onload = () => { const dataUrl = f.result; r(dataUrl.split(',')[1]); }; f.readAsDataURL(b); });
 
 async function handleScan(files) {
   if (!files.length) return;
   const btn = $("#scanBtn"); btn.disabled = true; btn.textContent = "⏳ Reading your note…";
   try {
     const images = [];
-    for (const f of files) images.push(await blobToDataUrl(await compress(f)));
+    for (const f of files) {
+      const b64 = await blobToBase64(await compress(f));
+      images.push({ base64: b64, mimeType: 'image/jpeg' });
+    }
     const { data, error } = await db.functions.invoke(SCAN_FUNCTION_SLUG, { body: { images } });
     if (error) throw error;
-    reviewModal(data?.events || [], data?.homework || []);
+    
+    let result = data;
+    if (typeof result === "string") {
+      try { result = JSON.parse(result); } catch (e) { throw new Error("Invalid response format"); }
+    }
+    
+    if (result?.error) {
+      toast("Scan error: " + result.error);
+      return;
+    }
+    
+    const events = result?.events || [];
+    const homework = result?.homework || [];
+    if (!events.length && !homework.length) {
+      toast("No events or homework found in the image.");
+      return;
+    }
+    reviewModal(events, homework);
   } catch (e) { toast("Scan failed: " + (e.message || e)); }
   finally { btn.disabled = false; btn.textContent = "📸 Magic Scan Note / Homework"; }
 }
