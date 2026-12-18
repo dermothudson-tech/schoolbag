@@ -88,6 +88,10 @@ label.f{font-size:13px;color:var(--mu);font-weight:600}
 .rev.dup{border-color:var(--am);background:#fffaf0}
 .rev .keep{display:flex;align-items:center;gap:6px;font-size:14px;font-weight:600;margin-bottom:6px}
 .rev .keep input{width:auto;margin:0}
+.dmRow{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--bd)}
+.dmRow:last-child{border-bottom:0}
+.dmPrev{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dmHead{display:flex;gap:10px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--bd);background:#fff;position:sticky;top:0;z-index:5}
 .chatInput{position:fixed;bottom:64px;left:0;right:0;display:flex;gap:8px;padding:12px;border-top:1px solid var(--bd);background:#fff;z-index:19;padding-bottom:calc(12px + env(safe-area-inset-bottom));max-width:640px;margin:0 auto;width:100%}
 .chatInput input{flex:1;margin:0}
 .chatInput button{flex:0 0 auto;margin:0}
@@ -150,6 +154,8 @@ const SCAN_FUNCTION_SLUG = "bright-worker";
  activities(id, class_id, title, day_time, location, what_to_pack, is_local_notice bool, posted_by)
  qa_posts(id, class_id, question, author, created_at)
  qa_replies(id, post_id, body, author, is_answer bool, created_at)
+ class_chat(id, class_id, author, recipient, message, created_at)   -- recipient = display name of the DM partner
+ class_members(id, class_id, display_name, created_at, unique(class_id, display_name))
  Storage bucket "class-notes" (public) for sheet photos.
 */
 const ACTIVITY_TABLE = "activities";
@@ -168,7 +174,7 @@ const S = {
   classes: ls.get("sb_classes", []),      // [{id,name,join_code}]
   current: ls.get("sb_current", null),     // class id
   tab: "today", filter: "all",
-  events: [], homework: [], acts: [], posts: [], replies: {}, messages: [],
+  events: [], homework: [], acts: [], posts: [], replies: {}, messages: [], members: [], dm: null,
   done: ls.get("sb_hw_done", {}),
   editing: null,                             // {table, id} for current edit
   realtimeSub: null                          // realtime subscription
@@ -271,26 +277,35 @@ function renderHeader() {
     + `<option value="__add">+ Add / Create class…</option>`;
   sel.onchange = () => {
     if (sel.value === "__add") { sel.value = S.current; joinModal(false); return; }
-    S.current = sel.value; persistClasses(); loadAll();
+    S.current = sel.value; S.dm = null; persistClasses(); loadAll();
   };
 }
 
 /* ---------- Data ---------- */
+async function registerMember() {
+  if (!S.current || !S.name) return;
+  try {
+    const { error } = await db.from("class_members").upsert({ class_id: S.current, display_name: S.name }, { onConflict: "class_id,display_name" });
+    if (error) console.warn("class_members upsert failed:", error.message);
+  } catch (e) { console.warn("class_members upsert failed:", e); }
+}
 async function loadAll() {
   if (!S.current) return;
   $("#view").innerHTML = `<div class="empty">Loading…</div>`;
   const id = S.current;
   
   try {
+    await registerMember();
     // Load each table independently so one failure doesn't block all tabs
     // Supabase query builders are thenables without .catch(), so wrap them
     const safe = async q => { try { return await q; } catch (e) { return { error: e, data: null }; } };
-    const [evRes, hwRes, acRes, qpRes, chRes] = await Promise.all([
+    const [evRes, hwRes, acRes, qpRes, chRes, memRes] = await Promise.all([
       safe(db.from("class_events").select("*").eq("class_id", id).order("event_date", { ascending: true })),
       safe(db.from("homework_items").select("*").eq("class_id", id).order("created_at", { ascending: false })),
       safe(db.from(ACTIVITY_TABLE).select("*").eq("class_id", id).order("created_at", { ascending: false })),
       safe(db.from("qa_posts").select("*").eq("class_id", id).order("created_at", { ascending: false })),
-      safe(db.from("class_chat").select("*").eq("class_id", id).order("created_at", { ascending: true }))
+      safe(db.from("class_chat").select("*").eq("class_id", id).order("created_at", { ascending: true })),
+      safe(db.from("class_members").select("*").eq("class_id", id))
     ]);
     
     // Handle errors per query and use empty arrays as fallback
@@ -306,6 +321,7 @@ async function loadAll() {
     S.acts = acRes.data || [];
     S.posts = qpRes.data || [];
     S.messages = chRes.data || [];
+    S.members = memRes.error ? [] : (memRes.data || []);
     
     // Load Q&A replies only if there are posts
     S.replies = {};
@@ -330,6 +346,7 @@ async function loadAll() {
     S.acts = [];
     S.posts = [];
     S.messages = [];
+    S.members = [];
     S.replies = {};
   } finally {
     // Always render the active tab and clear loading state
@@ -337,20 +354,23 @@ async function loadAll() {
   }
 }
 
+const involvesMe = m => m.author === S.name || m.recipient === S.name;
+function refreshChat() { if (S.tab === "chat") { render(); if (S.dm) scrollToBottom(); } }
+
 function subscribeToChat(classId) {
   if (S.realtimeSub) S.realtimeSub.unsubscribe();
   S.realtimeSub = db.channel(`class_chat:${classId}`)
     .on("postgres_changes", { event: "*", schema: "public", table: "class_chat", filter: `class_id=eq.${classId}` }, (p) => {
       if (p.eventType === "INSERT") {
+        if (p.new.recipient && !involvesMe(p.new)) return; // someone else's DM
         if (!S.messages.some(m => m.id === p.new.id)) S.messages.push(p.new);
-        if (S.tab === "chat") { render(); scrollToBottom(); }
+        refreshChat();
       } else if (p.eventType === "UPDATE") {
         const idx = S.messages.findIndex(m => m.id === p.new.id);
-        if (idx >= 0) S.messages[idx] = p.new;
-        if (S.tab === "chat") render();
+        if (idx >= 0) { S.messages[idx] = p.new; refreshChat(); }
       } else if (p.eventType === "DELETE") {
         S.messages = S.messages.filter(m => m.id !== p.old.id);
-        if (S.tab === "chat") render();
+        refreshChat();
       }
     })
     .subscribe();
@@ -381,7 +401,13 @@ function render() {
   else if (S.tab === "hw") v.innerHTML = viewHw();
   else if (S.tab === "after") v.innerHTML = viewAfter();
   else if (S.tab === "qa") v.innerHTML = viewQa();
-  else if (S.tab === "chat") { v.innerHTML = viewChat(); scrollToBottom(); initChatHandlers(); }
+  else if (S.tab === "chat") {
+    const draft = $("#chatMsg")?.value || "";
+    v.innerHTML = viewChat();
+    const inp = $("#chatMsg"); if (inp && draft) inp.value = draft;
+    if (S.dm) scrollToBottom();
+    initChatHandlers();
+  }
 }
 
 function evHtml(e) {
@@ -465,20 +491,43 @@ function fmtTime(ts) {
   return d.toLocaleTimeString("en-IE", { hour: "2-digit", minute: "2-digit" });
 }
 
-function viewChat() {
-  const msgs = S.messages.sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
-  if (msgs.length === 0) {
-    return `<div class="chatContainer"><div class="chatMessages"><div class="chatEmpty">💬 No messages yet — say hello to the class!</div></div>
-    <div class="chatInput">
-      <input id="chatMsg" placeholder="Type a message…" autocomplete="off">
-      <button class="b" id="chatSend">Send</button>
-    </div></div>`;
-  }
-  return `<div class="chatContainer"><div class="chatMessages">${msgs.map(m => {
-    const isOwn = m.author === S.name;
-    return `<div class="chatBubble ${isOwn ? "own" : "other"}">
+const dmThread = who => S.messages.filter(m => (m.author === S.name && m.recipient === who) || (m.author === who && m.recipient === S.name))
+  .sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+
+function dmContacts() {
+  const names = new Set();
+  S.members.forEach(m => names.add(m.display_name));
+  S.messages.forEach(m => { names.add(m.author); if (m.recipient) names.add(m.recipient); });
+  names.delete(S.name); names.delete(null); names.delete(undefined); names.delete("");
+  return [...names].map(name => { const t = dmThread(name); return { name, last: t[t.length - 1] }; })
+    .sort((a, b) => (b.last ? new Date(b.last.created_at) : 0) - (a.last ? new Date(a.last.created_at) : 0) || a.name.localeCompare(b.name));
+}
+
+function viewChat() { return S.dm ? viewThread() : viewDmList(); }
+
+function viewDmList() {
+  const contacts = dmContacts();
+  return `<div class="dmList">
+    <div class="row" style="margin:8px 0"><input id="dmNew" list="dmNames" placeholder="Start a DM — type a parent's name" autocomplete="off" style="flex:1;margin:0">
+      <datalist id="dmNames">${contacts.map(c => `<option value="${esc(c.name)}">`).join("")}</datalist>
+      <button class="b sm" id="dmStart">+ New DM</button></div>
+    <h3 style="margin:12px 0 8px">Class Parents / Conversations</h3>
+    <div class="card">${contacts.length ? contacts.map(c => `<div class="dmRow">
+      <div style="flex:1;min-width:0"><strong>${esc(c.name)}</strong>
+        <div class="muted dmPrev">${c.last ? `${c.last.author === S.name ? "You: " : ""}${esc(c.last.message)}` : "No messages yet"}</div></div>
+      ${c.last ? `<span class="chatTime">${esc(fmtTime(c.last.created_at))}</span>` : ""}
+      <button class="b sm" data-dm="${esc(c.name)}">Message →</button></div>`).join("")
+      : `<div class="empty">No other parents have joined this class yet.<br>Use “+ New DM” to message someone by name.</div>`}</div></div>`;
+}
+
+function viewThread() {
+  const msgs = dmThread(S.dm);
+  return `<div class="chatContainer">
+    <div class="dmHead"><button class="b sec sm" id="dmBack">← Back to Parents</button><strong>Chat with ${esc(S.dm)}</strong></div>
+    <div class="chatMessages">${msgs.length ? msgs.map(m => {
+      const isOwn = m.author === S.name;
+      return `<div class="chatBubble ${isOwn ? "own" : "other"}">
       <div class="chatCol">
-        ${!isOwn ? `<div class="author">${esc(m.author)}</div>` : ""}
         <div class="msg">
           <div class="msgText">${esc(m.message)}</div>
           <div class="chatMeta">
@@ -488,11 +537,18 @@ function viewChat() {
         </div>
       </div>
     </div>`;
-  }).join("")}</div>
-  <div class="chatInput">
-    <input id="chatMsg" placeholder="Type a message…" autocomplete="off">
-    <button class="b" id="chatSend">Send</button>
-  </div></div>`;
+    }).join("") : `<div class="chatEmpty">💬 No messages yet — say hello to ${esc(S.dm)}!</div>`}</div>
+    <div class="chatInput">
+      <input id="chatMsg" placeholder="Message ${esc(S.dm)}…" autocomplete="off">
+      <button class="b" id="chatSend">Send</button>
+    </div></div>`;
+}
+
+function openDm(name) {
+  name = String(name || "").trim();
+  if (!name) return;
+  if (name === S.name) return toast("That's you — pick another parent");
+  S.dm = name; render();
 }
 
 function scrollToBottom() {
@@ -503,19 +559,22 @@ function scrollToBottom() {
 }
 
 async function initChatHandlers() {
+  const dmNew = $("#dmNew");
+  if (dmNew) dmNew.addEventListener("keypress", e => { if (e.key === "Enter") openDm(dmNew.value); });
   const input = $("#chatMsg"), sendBtn = $("#chatSend");
-  if (!sendBtn || !input) return; // Safety check for both elements
+  if (!sendBtn || !input || !S.dm) return; // Safety check for both elements
   
   sendBtn.onclick = async () => {
     const msg = input.value.trim();
     if (!msg) return;
+    const to = S.dm;
     input.value = "";
     sendBtn.disabled = true;
     try {
-      const { data, error } = await db.from("class_chat").insert({ class_id: S.current, author: S.name, message: msg }).select().single();
+      const { data, error } = await db.from("class_chat").insert({ class_id: S.current, author: S.name, recipient: to, message: msg }).select().single();
       if (error) throw error;
       if (!S.messages.some(m => m.id === data.id)) S.messages.push(data);
-      if (S.tab === "chat") { render(); scrollToBottom(); }
+      refreshChat();
     } catch (e) { toast("Error sending message: " + e.message); input.value = msg; }
     finally { sendBtn.disabled = false; }
   };
@@ -688,6 +747,8 @@ function profileModal() {
     if (!name) return toast("Enter your display name");
     S.name = name;
     ls.set("sb_name", name);
+    S.dm = null;
+    loadAll();
     toast("Name updated ✓");
     m.remove();
   };
@@ -893,11 +954,14 @@ $("#camBtn").onclick = () => $("#scanInput").click();
 $("#galBtn").onclick = () => $("#galleryInput").click();
 $("#profileBtn").onclick = () => profileModal();
 for (const id of ["#scanInput", "#galleryInput"]) $(id).onchange = e => { handleScan([...e.target.files]); e.target.value = ""; };
-$("#nav").onclick = e => { const b = e.target.closest("button"); if (b) { S.tab = b.dataset.t; render(); window.scrollTo(0, 0); } };
+$("#nav").onclick = e => { const b = e.target.closest("button"); if (b) { if (b.dataset.t === "chat" && S.tab !== "chat") S.dm = null; S.tab = b.dataset.t; render(); window.scrollTo(0, 0); } };
 
 $("#view").addEventListener("click", async e => {
   const t = e.target.closest("button, input[type=checkbox]"); if (!t) return;
-  if (t.id === "waBtn") shareWhatsApp();
+  if (t.dataset.dm) openDm(t.dataset.dm);
+  else if (t.id === "dmStart") openDm($("#dmNew").value);
+  else if (t.id === "dmBack") { S.dm = null; render(); }
+  else if (t.id === "waBtn") shareWhatsApp();
   else if (t.id === "addEv") addEventModal();
   else if (t.id === "addHw") addHwModal();
   else if (t.id === "addAct") addActModal();
