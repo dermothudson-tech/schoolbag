@@ -88,6 +88,8 @@ label.f{font-size:13px;color:var(--mu);font-weight:600}
 .rev.dup{border-color:var(--am);background:#fffaf0}
 .rev .keep{display:flex;align-items:center;gap:6px;font-size:14px;font-weight:600;margin-bottom:6px}
 .rev .keep input{width:auto;margin:0}
+.tag.recur{background:transparent;color:var(--mu);border:1px solid var(--bd);font-weight:500;margin-left:4px}
+.wd{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 10px}
 .dmRow{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--bd)}
 .dmRow:last-child{border-bottom:0}
 .dmPrev{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -149,7 +151,7 @@ const SCAN_FUNCTION_SLUG = "bright-worker";
 /*
  Assumed schema (adjust column names below if yours differ):
  classes(id, name, school_name not null, join_code)
- class_events(id, class_id, title, event_date date, category 'dress_code'|'school_event'|'money_raffle', details, bag_check_items text, posted_by)
+ class_events(id, class_id, title, event_date date, category 'dress_code'|'school_event'|'money_raffle', details, bag_check_items text, posted_by, recurrence_group_id uuid null)
  homework_items(id, class_id, week_label, subject, description, due_date, image_url, posted_by)
  activities(id, class_id, title, day_time, location, what_to_pack, is_local_notice bool, posted_by)
  qa_posts(id, class_id, question, author, created_at)
@@ -414,7 +416,7 @@ function evHtml(e) {
   const d = e.event_date ? new Date(e.event_date + "T12:00:00") : null;
   const bag = (e.bag_check_items || "").split(/[,\n]/).map(s => s.trim()).filter(Boolean);
   return `<div class="ev"><div class="date">${d ? `<b>${d.getDate()}</b><span>${d.toLocaleDateString("en-IE", { month: "short" })}</span>` : "—"}</div>
-  <div style="flex:1"><div class="row sp"><div><strong>${esc(e.title)}</strong> <span class="tag ${esc(e.category)}">${catLabel(e.category)}</span></div>
+  <div style="flex:1"><div class="row sp"><div><strong>${esc(e.title)}</strong> <span class="tag ${esc(e.category)}">${catLabel(e.category)}</span>${e.recurrence_group_id ? `<span class="tag recur">🔁 Weekly</span>` : ""}</div>
   <div><button class="b red sm" data-del="ev" data-id="${esc(e.id)}" style="margin-left:4px">🗑️</button><button class="b sec sm" data-edit="ev" data-id="${esc(e.id)}">✏️</button></div></div>
   ${e.details ? `<div class="muted">${esc(e.details)}</div>` : ""}
   ${bag.length ? `<div class="muted">🎒 ${esc(bag.join(", "))}</div>` : ""}
@@ -597,9 +599,23 @@ async function ins(table, rows, label) {
   return true;
 }
 
-function eventFields(e = {}) {
+const WEEKDAYS = [[1, "Mon"], [2, "Tue"], [3, "Wed"], [4, "Thu"], [5, "Fri"]];
+const isoDate = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const addDaysISO = (iso, n) => { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() + n); return isoDate(d); };
+
+function repeatFields() {
+  return `<label class="f">Repeat</label>
+  <select class="e-rep"><option value="none">Does not repeat</option><option value="weekly">Weekly on specific days</option></select>
+  <div class="e-rep-opts hide">
+    <label class="f">On these days</label>
+    <div class="wd">${WEEKDAYS.map(([n, l]) => `<button type="button" class="pill" data-wd="${n}">${l}</button>`).join("")}</div>
+    <label class="f">Repeat until</label><input class="e-until" type="date">
+  </div>`;
+}
+function eventFields(e = {}, withRepeat = false) {
   return `<label class="f">Title</label><input class="e-title" value="${esc(e.title)}">
   <label class="f">Date</label><input class="e-date" type="date" value="${esc(e.event_date || localToday())}">
+  ${withRepeat ? repeatFields() : ""}
   <label class="f">Type</label><select class="e-cat">${[["school_event", "School Event"], ["dress_code", "Dress Code"], ["money_raffle", "Raffles & Money"]].map(([k, l]) => `<option value="${k}" ${e.category === k ? "selected" : ""}>${l}</option>`).join("")}</select>
   <label class="f">Details</label><input class="e-det" value="${esc(e.details)}">
   <label class="f">Bag check items (comma separated)</label><input class="e-bag" value="${esc((e.bag_check_items || '').split(/[,\n]/).map(s => s.trim()).filter(Boolean).join(", "))}">`;
@@ -625,8 +641,42 @@ function readHw(el) {
     week_label: el.querySelector(".h-week").value.trim() || weekLabel(), due_date: el.querySelector(".h-due").value || null, posted_by: S.name };
 }
 
+function wireRepeat(m) {
+  const sel = m.querySelector(".e-rep"), opts = m.querySelector(".e-rep-opts"), date = m.querySelector(".e-date"), until = m.querySelector(".e-until");
+  const pills = [...m.querySelectorAll("[data-wd]")];
+  let daysTouched = false, untilTouched = false;
+  const sync = () => {
+    const start = date.value;
+    if (!daysTouched && start) {
+      const wd = new Date(start + "T12:00:00").getDay();
+      pills.forEach(p => p.classList.toggle("on", +p.dataset.wd === wd));
+    }
+    if (!untilTouched && start) until.value = addDaysISO(start, 84);
+  };
+  sel.onchange = () => { opts.classList.toggle("hide", sel.value !== "weekly"); sync(); };
+  date.addEventListener("change", sync);
+  until.addEventListener("change", () => { untilTouched = true; });
+  pills.forEach(p => p.onclick = () => { daysTouched = true; p.classList.toggle("on"); });
+  sync();
+}
+
+function recurringRows(m, base) {
+  const start = base.event_date, until = m.querySelector(".e-until").value;
+  const days = [...m.querySelectorAll("[data-wd].on")].map(p => +p.dataset.wd);
+  if (!start) throw new Error("Pick a start date");
+  if (!days.length) throw new Error("Pick at least one weekday");
+  if (!until || until < start) throw new Error("“Repeat until” must be on or after the start date");
+  const group = crypto.randomUUID(), rows = [];
+  for (let d = start; d <= until && rows.length < 52; d = addDaysISO(d, 1)) {
+    if (days.includes(new Date(d + "T12:00:00").getDay())) rows.push({ ...base, event_date: d, recurrence_group_id: group });
+  }
+  if (!rows.length) throw new Error("No matching dates in that range");
+  return rows;
+}
+
 function addEventModal(item) {
-  const m = modal(`<h2>${item ? "Edit Event" : "Add Event"}</h2>${eventFields(item)}<div class="row"><button class="b" id="ok">${item ? "Update" : "Save"}</button><button class="b sec" id="no">Cancel</button></div>`);
+  const m = modal(`<h2>${item ? "Edit Event" : "Add Event"}</h2>${eventFields(item, !item)}<div class="row"><button class="b" id="ok">${item ? "Update" : "Save"}</button><button class="b sec" id="no">Cancel</button></div>`);
+  if (!item) wireRepeat(m);
   m.querySelector("#no").onclick = () => m.remove();
   m.querySelector("#ok").onclick = async () => {
     const r = readEvent(m); if (!r.title) return toast("Add a title");
@@ -638,13 +688,35 @@ function addEventModal(item) {
         if (error) throw error;
         toast("Updated ✓");
       } else {
-        const { error } = await db.from("class_events").insert(r);
+        const weekly = m.querySelector(".e-rep").value === "weekly";
+        const rows = weekly ? recurringRows(m, r) : r;
+        const { error } = await db.from("class_events").insert(rows);
         if (error) throw error;
-        toast("Saved ✓");
+        toast(weekly ? `Saved ${rows.length} dates ✓` : "Saved ✓");
       }
       m.remove(); await loadAll();
     } catch (e) { toast("Error: " + e.message); btn.disabled = false; btn.textContent = item ? "Update" : "Save"; }
   };
+}
+
+function deleteEventModal(ev) {
+  const m = modal(`<h3>Delete recurring event</h3><p>“${esc(ev.title)}” repeats weekly. What would you like to delete?</p>
+    <div class="row" style="flex-direction:column;align-items:stretch">
+      <button class="b red" data-scope="one">This date only</button>
+      <button class="b red" data-scope="all">All upcoming dates in this series</button>
+      <button class="b sec" data-scope="">Cancel</button></div>`);
+  m.querySelectorAll("[data-scope]").forEach(b => b.onclick = async () => {
+    const scope = b.dataset.scope;
+    if (!scope) return m.remove();
+    m.querySelectorAll("button").forEach(x => x.disabled = true);
+    try {
+      const q = db.from("class_events").delete();
+      const { error } = scope === "one" ? await q.eq("id", ev.id)
+        : await q.eq("recurrence_group_id", ev.recurrence_group_id).gte("event_date", ev.event_date);
+      if (error) throw error;
+      m.remove(); toast("Deleted ✓"); await loadAll();
+    } catch (e) { toast("Error: " + e.message); m.querySelectorAll("button").forEach(x => x.disabled = false); }
+  });
 }
 
 function addHwModal(item) {
@@ -978,8 +1050,12 @@ $("#view").addEventListener("click", async e => {
     else if (type === "chat") { const item = S.messages.find(x => x.id === id); if (item) editChatModal(item); }
   }
   else if (t.dataset.del) {
-    if (!confirm("Remove this item?")) return;
     const type = t.dataset.del, id = t.dataset.id;
+    if (type === "ev") {
+      const ev = S.events.find(x => x.id === id);
+      if (ev?.recurrence_group_id) return deleteEventModal(ev);
+    }
+    if (!confirm("Remove this item?")) return;
     try {
       let table;
       if (type === "ev") table = "class_events";
