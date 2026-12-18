@@ -270,23 +270,59 @@ async function loadAll() {
   if (!S.current) return;
   $("#view").innerHTML = `<div class="empty">Loading…</div>`;
   const id = S.current;
-  const [ev, hw, ac, qp, ch] = await Promise.all([
-    db.from("class_events").select("*").eq("class_id", id).order("event_date", { ascending: true }),
-    db.from("homework_items").select("*").eq("class_id", id).order("created_at", { ascending: false }),
-    db.from(ACTIVITY_TABLE).select("*").eq("class_id", id).order("created_at", { ascending: false }),
-    db.from("qa_posts").select("*").eq("class_id", id).order("created_at", { ascending: false }),
-    db.from("class_chat").select("*").eq("class_id", id).order("created_at", { ascending: true })
-  ]);
-  const bad = [ev, hw, ac, qp, ch].find(r => r.error);
-  if (bad) toast("Load error: " + bad.error.message);
-  S.events = ev.data || []; S.homework = hw.data || []; S.acts = ac.data || []; S.posts = qp.data || []; S.messages = ch.data || [];
-  S.replies = {};
-  if (S.posts.length) {
-    const { data } = await db.from("qa_replies").select("*").in("post_id", S.posts.map(p => p.id)).order("created_at", { ascending: true });
-    (data || []).forEach(r => (S.replies[r.post_id] ||= []).push(r));
+  
+  try {
+    // Load each table independently so one failure doesn't block all tabs
+    const [evRes, hwRes, acRes, qpRes, chRes] = await Promise.all([
+      db.from("class_events").select("*").eq("class_id", id).order("event_date", { ascending: true }).catch(e => ({ error: e, data: null })),
+      db.from("homework_items").select("*").eq("class_id", id).order("created_at", { ascending: false }).catch(e => ({ error: e, data: null })),
+      db.from(ACTIVITY_TABLE).select("*").eq("class_id", id).order("created_at", { ascending: false }).catch(e => ({ error: e, data: null })),
+      db.from("qa_posts").select("*").eq("class_id", id).order("created_at", { ascending: false }).catch(e => ({ error: e, data: null })),
+      db.from("class_chat").select("*").eq("class_id", id).order("created_at", { ascending: true }).catch(e => ({ error: e, data: null }))
+    ]);
+    
+    // Handle errors per query and use empty arrays as fallback
+    if (evRes.error) { toast("Load error (events): " + evRes.error.message); }
+    if (hwRes.error) { toast("Load error (homework): " + hwRes.error.message); }
+    if (acRes.error) { toast("Load error (activities): " + acRes.error.message); }
+    if (qpRes.error) { toast("Load error (Q&A): " + qpRes.error.message); }
+    if (chRes.error) { toast("Load error (chat): " + chRes.error.message); }
+    
+    // Set state data with fallback to empty arrays
+    S.events = evRes.data || [];
+    S.homework = hwRes.data || [];
+    S.acts = acRes.data || [];
+    S.posts = qpRes.data || [];
+    S.messages = chRes.data || [];
+    
+    // Load Q&A replies only if there are posts
+    S.replies = {};
+    if (S.posts.length) {
+      try {
+        const { data, error } = await db.from("qa_replies").select("*").in("post_id", S.posts.map(p => p.id)).order("created_at", { ascending: true });
+        if (error) {
+          toast("Load error (Q&A replies): " + error.message);
+        } else {
+          (data || []).forEach(r => (S.replies[r.post_id] ||= []).push(r));
+        }
+      } catch (e) {
+        toast("Load error (Q&A replies): " + e.message);
+      }
+    }
+    
+    subscribeToChat(id);
+  } catch (e) {
+    toast("Critical load error: " + e.message);
+    S.events = [];
+    S.homework = [];
+    S.acts = [];
+    S.posts = [];
+    S.messages = [];
+    S.replies = {};
+  } finally {
+    // Always render the active tab and clear loading state
+    render();
   }
-  subscribeToChat(id);
-  render();
 }
 
 function subscribeToChat(classId) {
@@ -312,20 +348,21 @@ function subscribeToChat(classId) {
 function render() {
   document.querySelectorAll("#nav button").forEach(b => b.classList.toggle("on", b.dataset.t === S.tab));
   const v = $("#view");
-  const main = document.querySelector("main");
+  if (!v) return; // Safety check
   
-  // Hide scan button for chat/qa tabs
-  const scanSection = document.querySelector(".scan").closest("div").parentElement;
+  // Hide scan button for chat/qa tabs - with null checks
+  const scanEl = document.querySelector(".scan");
+  const camBtn = document.querySelector("#camBtn");
+  const galBtn = document.querySelector("#galBtn");
+  
   if (S.tab === "chat" || S.tab === "qa") {
-    document.querySelector(".scan").style.display = "none";
-    document.querySelectorAll(".b.sec").forEach(b => {
-      if (b.id === "camBtn" || b.id === "galBtn") b.style.display = "none";
-    });
+    if (scanEl) scanEl.style.display = "none";
+    if (camBtn) camBtn.style.display = "none";
+    if (galBtn) galBtn.style.display = "none";
   } else {
-    document.querySelector(".scan").style.display = "block";
-    document.querySelectorAll(".b.sec").forEach(b => {
-      if (b.id === "camBtn" || b.id === "galBtn") b.style.display = "inline-block";
-    });
+    if (scanEl) scanEl.style.display = "block";
+    if (camBtn) camBtn.style.display = "inline-block";
+    if (galBtn) galBtn.style.display = "inline-block";
   }
   
   if (S.tab === "today") v.innerHTML = viewToday();
@@ -453,7 +490,7 @@ function scrollToBottom() {
 
 async function initChatHandlers() {
   const input = $("#chatMsg"), sendBtn = $("#chatSend");
-  if (!sendBtn) return;
+  if (!sendBtn || !input) return; // Safety check for both elements
   
   sendBtn.onclick = async () => {
     const msg = input.value.trim();
@@ -467,7 +504,7 @@ async function initChatHandlers() {
     finally { sendBtn.disabled = false; }
   };
   
-  input.addEventListener("keypress", e => { if (e.key === "Enter") sendBtn.click(); });
+  input.addEventListener("keypress", e => { if (e.key === "Enter" && sendBtn) sendBtn.click(); });
 }
 
 /* ---------- Inserts / modals ---------- */
