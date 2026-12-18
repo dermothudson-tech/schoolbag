@@ -273,12 +273,14 @@ async function loadAll() {
   
   try {
     // Load each table independently so one failure doesn't block all tabs
+    // Supabase query builders are thenables without .catch(), so wrap them
+    const safe = async q => { try { return await q; } catch (e) { return { error: e, data: null }; } };
     const [evRes, hwRes, acRes, qpRes, chRes] = await Promise.all([
-      db.from("class_events").select("*").eq("class_id", id).order("event_date", { ascending: true }).catch(e => ({ error: e, data: null })),
-      db.from("homework_items").select("*").eq("class_id", id).order("created_at", { ascending: false }).catch(e => ({ error: e, data: null })),
-      db.from(ACTIVITY_TABLE).select("*").eq("class_id", id).order("created_at", { ascending: false }).catch(e => ({ error: e, data: null })),
-      db.from("qa_posts").select("*").eq("class_id", id).order("created_at", { ascending: false }).catch(e => ({ error: e, data: null })),
-      db.from("class_chat").select("*").eq("class_id", id).order("created_at", { ascending: true }).catch(e => ({ error: e, data: null }))
+      safe(db.from("class_events").select("*").eq("class_id", id).order("event_date", { ascending: true })),
+      safe(db.from("homework_items").select("*").eq("class_id", id).order("created_at", { ascending: false })),
+      safe(db.from(ACTIVITY_TABLE).select("*").eq("class_id", id).order("created_at", { ascending: false })),
+      safe(db.from("qa_posts").select("*").eq("class_id", id).order("created_at", { ascending: false })),
+      safe(db.from("class_chat").select("*").eq("class_id", id).order("created_at", { ascending: true }))
     ]);
     
     // Handle errors per query and use empty arrays as fallback
@@ -330,7 +332,7 @@ function subscribeToChat(classId) {
   S.realtimeSub = db.channel(`class_chat:${classId}`)
     .on("postgres_changes", { event: "*", schema: "public", table: "class_chat", filter: `class_id=eq.${classId}` }, (p) => {
       if (p.eventType === "INSERT") {
-        S.messages.push(p.new);
+        if (!S.messages.some(m => m.id === p.new.id)) S.messages.push(p.new);
         if (S.tab === "chat") { render(); scrollToBottom(); }
       } else if (p.eventType === "UPDATE") {
         const idx = S.messages.findIndex(m => m.id === p.new.id);
@@ -498,8 +500,10 @@ async function initChatHandlers() {
     input.value = "";
     sendBtn.disabled = true;
     try {
-      const { error } = await db.from("class_chat").insert({ class_id: S.current, author: S.name, message: msg });
+      const { data, error } = await db.from("class_chat").insert({ class_id: S.current, author: S.name, message: msg }).select().single();
       if (error) throw error;
+      if (!S.messages.some(m => m.id === data.id)) S.messages.push(data);
+      if (S.tab === "chat") { render(); scrollToBottom(); }
     } catch (e) { toast("Error sending message: " + e.message); input.value = msg; }
     finally { sendBtn.disabled = false; }
   };
@@ -509,9 +513,17 @@ async function initChatHandlers() {
 
 /* ---------- Inserts / modals ---------- */
 async function ins(table, rows, label) {
-  const { error } = await db.from(table).insert(rows);
+  const { data, error } = await db.from(table).insert(rows).select();
   if (error) { toast(`Couldn't save: ${error.message}`); return false; }
-  toast(label || "Saved ✓"); await loadAll(); return true;
+  toast(label || "Saved ✓");
+  const row = data && data[0];
+  if (row && table === "qa_posts") { if (!S.posts.some(p => p.id === row.id)) S.posts.unshift(row); render(); }
+  else if (row && table === "qa_replies") {
+    const list = (S.replies[row.post_id] ||= []);
+    if (!list.some(r => r.id === row.id)) list.push(row);
+    render();
+  } else await loadAll();
+  return true;
 }
 
 function eventFields(e = {}) {
@@ -728,9 +740,12 @@ function editChatModal(item) {
     try {
       const text = m.querySelector("#chatEdit").value.trim();
       if (!text) throw new Error("Please enter a message");
-      const { error } = await db.from("class_chat").update({ message: text }).eq("id", item.id);
+      const { data, error } = await db.from("class_chat").update({ message: text }).eq("id", item.id).select().single();
       if (error) throw error;
+      const idx = S.messages.findIndex(x => x.id === item.id);
+      if (idx >= 0) S.messages[idx] = data;
       m.remove(); toast("Updated ✓");
+      if (S.tab === "chat") render();
     } catch (e) { toast("Error: " + e.message); btn.disabled = false; btn.textContent = "Save"; }
   };
 }
