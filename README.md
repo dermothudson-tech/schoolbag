@@ -8,3 +8,5 @@
 4. Serve the app over HTTPS (or localhost). Sign up, verify the email, and sign in. All authenticated users can search the profile names; restrict the profile policy and thread-creation function if users should only discover members of their own school.
 
 Chat history is stored in the new `dm_*` tables; existing `class_chat` messages are not migrated. Push subscriptions are stored in `push_subscriptions`. Sending notifications requires a separate trusted server or Supabase Edge Function with the matching VAPID private key; it should send Web Push payloads with `title` and `body` only to intended thread participants. The service worker opens the chat tab when a notification is clicked.
+
+For existing chat installations, review and rerun `supabase-chat.sql` to add `edited_at` and the sender-only update and delete policies. Existing permissive policies and grants must also be reviewed.

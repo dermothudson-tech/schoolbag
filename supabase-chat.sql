@@ -27,6 +27,7 @@ create table if not exists public.dm_messages (
   message text not null check (length(trim(message)) > 0),
   created_at timestamptz not null default now()
 );
+alter table public.dm_messages add column if not exists edited_at timestamptz;
 create index if not exists dm_messages_thread_time_idx on public.dm_messages(thread_id, created_at);
 
 create table if not exists public.push_subscriptions (
@@ -108,6 +109,10 @@ drop policy if exists schoolbag_messages_read on public.dm_messages;
 create policy schoolbag_messages_read on public.dm_messages for select to authenticated using (public.is_dm_participant(thread_id));
 drop policy if exists schoolbag_messages_insert on public.dm_messages;
 create policy schoolbag_messages_insert on public.dm_messages for insert to authenticated with check (sender_id = auth.uid() and public.is_dm_participant(thread_id));
+drop policy if exists schoolbag_messages_update on public.dm_messages;
+create policy schoolbag_messages_update on public.dm_messages for update to authenticated using (sender_id = auth.uid() and public.is_dm_participant(thread_id)) with check (sender_id = auth.uid() and public.is_dm_participant(thread_id));
+drop policy if exists schoolbag_messages_delete on public.dm_messages;
+create policy schoolbag_messages_delete on public.dm_messages for delete to authenticated using (sender_id = auth.uid() and public.is_dm_participant(thread_id));
 drop policy if exists schoolbag_push_own on public.push_subscriptions;
 create policy schoolbag_push_own on public.push_subscriptions for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
 
@@ -115,6 +120,7 @@ revoke all on public.profiles, public.dm_threads, public.dm_participants, public
 grant select on public.profiles, public.dm_threads, public.dm_participants, public.dm_messages to authenticated;
 grant update (last_read_at) on public.dm_participants to authenticated;
 grant insert (thread_id, sender_id, message) on public.dm_messages to authenticated;
+grant update (message, edited_at), delete on public.dm_messages to authenticated;
 grant select, insert, update, delete on public.push_subscriptions to authenticated;
 
 do $$

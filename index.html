@@ -545,7 +545,7 @@ async function markThreadRead(id) {
 function subscribeToChat() {
   if (S.realtimeSub) db.removeChannel(S.realtimeSub);
   S.realtimeSub = db.channel(`dm-messages:${S.user.id}`)
-    .on("postgres_changes", { event: "INSERT", schema: "public", table: "dm_messages" }, () => loadChat())
+    .on("postgres_changes", { event: "*", schema: "public", table: "dm_messages" }, () => loadChat())
     .subscribe(status => { if (status === "SUBSCRIBED") loadChat(); });
 }
 function viewChat() {
@@ -567,7 +567,7 @@ function viewThread() {
       const own = message.sender_id === S.user.id;
       return `<div class="chatBubble ${own ? "own" : "other"}"><div class="chatCol">
         ${own ? "" : `<div class="author">${esc(profileName(message.sender_id))}</div>`}
-        <div class="msg"><div class="msgText">${esc(message.message)}</div><div class="chatMeta"><span class="chatTime">${esc(fmtTime(message.created_at))}</span></div></div>
+        <div class="msg"><div class="msgText">${esc(message.message)}</div><div class="chatMeta"><span class="chatTime">${esc(fmtTime(message.created_at))}${message.edited_at ? " (edited)" : ""}</span>${own ? `<button type="button" class="chatAct" data-edit="chat" data-id="${esc(message.id)}" title="Edit message" aria-label="Edit message">✏️</button><button type="button" class="chatAct" data-del="chat" data-id="${esc(message.id)}" title="Delete message" aria-label="Delete message">🗑️</button>` : ""}</div></div>
         </div></div>`;
     }).join("") : `<div class="chatEmpty">No messages yet.</div>`}</div>
     <div class="chatInput"><input id="chatMsg" placeholder="Write a message…" autocomplete="off"><button class="b" id="chatSend">Send</button></div></div>`;
@@ -1030,6 +1030,8 @@ function editQaModal(type, item) {
 }
 
 function editChatModal(item) {
+  const userId = S.user?.id;
+  if (!userId || item.sender_id !== userId) return;
   const m = modal(`<h3>Edit Message</h3>
     <textarea id="chatEdit" style="min-height:80px">${esc(item.message)}</textarea>
     <div class="row"><button class="b" id="chatEditSave">Save</button><button class="b sec" onclick="this.closest('.modal').remove()">Cancel</button></div>`);
@@ -1039,12 +1041,11 @@ function editChatModal(item) {
     try {
       const text = m.querySelector("#chatEdit").value.trim();
       if (!text) throw new Error("Please enter a message");
-      const { data, error } = await db.from("class_chat").update({ message: text }).eq("id", item.id).select().single();
+      if (S.user?.id !== userId) throw new Error("Sign in again to edit this message");
+      const { data, error } = await db.from("dm_messages").update({ message: text, edited_at: new Date().toISOString() }).eq("id", item.id).eq("sender_id", userId).select("id").maybeSingle();
       if (error) throw error;
-      const idx = S.messages.findIndex(x => x.id === item.id);
-      if (idx >= 0) S.messages[idx] = data;
-      m.remove(); toast("Updated ✓");
-      if (S.tab === "chat") render();
+      if (!data) throw new Error("Message no longer available");
+      m.remove(); await loadChat();
     } catch (e) { toast("Error: " + e.message); btn.disabled = false; btn.textContent = "Save"; }
   };
 }
@@ -1203,10 +1204,21 @@ $("#view").addEventListener("click", async e => {
     else if (type === "act") { const item = S.acts.find(x => x.id === id); if (item) addActModal(item); }
     else if (type === "qp") { const item = S.posts.find(x => x.id === id); if (item) editQaModal("question", item); }
     else if (type === "qr") { const item = Object.values(S.replies).flat().find(x => x.id === id); if (item) editQaModal("reply", item); }
-    else if (type === "chat") { const item = S.messages.find(x => x.id === id); if (item) editChatModal(item); }
+    else if (type === "chat") { const item = S.chatMessages.find(x => x.id === id && x.thread_id === S.dm && x.sender_id === S.user?.id); if (item) editChatModal(item); }
   }
   else if (t.dataset.del) {
     const type = t.dataset.del, id = t.dataset.id;
+    if (type === "chat") {
+      const item = S.chatMessages.find(message => message.id === id && message.thread_id === S.dm && message.sender_id === S.user?.id);
+      if (!item || !confirm("Delete this message?")) return;
+      try {
+        const { data, error } = await db.from("dm_messages").delete().eq("id", id).eq("sender_id", S.user.id).select("id").maybeSingle();
+        if (error) throw error;
+        if (!data) throw new Error("Message no longer available");
+        await loadChat();
+      } catch (e) { toast("Error: " + e.message); }
+      return;
+    }
     if (type === "ev") {
       const ev = S.events.find(x => x.id === id);
       if (ev?.recurrence_group_id) return deleteEventModal(ev);
@@ -1219,7 +1231,6 @@ $("#view").addEventListener("click", async e => {
       else if (type === "act") table = ACTIVITY_TABLE;
       else if (type === "qp") table = "qa_posts";
       else if (type === "qr") table = "qa_replies";
-      else if (type === "chat") table = "class_chat";
       const { error } = await db.from(table).delete().eq("id", id);
       if (error) throw error;
       toast("Deleted ✓"); await loadAll();

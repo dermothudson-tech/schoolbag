@@ -1,6 +1,27 @@
 // SchoolBag Service Worker
+const CACHE = 'schoolbag-shell-v2';
+
 self.addEventListener('fetch', event => {
-  event.respondWith(fetch(event.request));
+  const url = new URL(event.request.url);
+  const app = new URL('./', self.registration.scope);
+  if (event.request.method !== 'GET' || event.request.mode !== 'navigate' || url.origin !== app.origin ||
+      (url.pathname !== app.pathname && url.pathname !== app.pathname + 'index.html')) {
+    event.respondWith(fetch(event.request));
+    return;
+  }
+  event.respondWith((async () => {
+    try {
+      const response = await fetch(event.request, { cache: 'no-cache' });
+      if (response.ok) {
+        try { const cache = await caches.open(CACHE); await cache.put(app.href, response.clone()); } catch (_) {}
+      }
+      return response;
+    } catch (error) {
+      const cached = await caches.match(app.href, { cacheName: CACHE });
+      if (cached) return cached;
+      throw error;
+    }
+  })());
 });
 
 self.addEventListener('install', event => {
@@ -8,7 +29,11 @@ self.addEventListener('install', event => {
 });
 
 self.addEventListener('activate', event => {
-  event.waitUntil(clients.claim());
+  event.waitUntil((async () => {
+    const names = await caches.keys();
+    await Promise.all(names.filter(name => name.startsWith('schoolbag-shell-v') && name !== CACHE).map(name => caches.delete(name)));
+    await clients.claim();
+  })());
 });
 
 self.addEventListener('push', event => {
