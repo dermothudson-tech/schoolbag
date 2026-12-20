@@ -28,6 +28,8 @@ create table if not exists public.dm_messages (
   created_at timestamptz not null default now()
 );
 alter table public.dm_messages add column if not exists edited_at timestamptz;
+alter table public.dm_messages add column if not exists text text;
+update public.dm_messages set text = message where text is null;
 create index if not exists dm_messages_thread_time_idx on public.dm_messages(thread_id, created_at);
 
 create table if not exists public.push_subscriptions (
@@ -119,8 +121,8 @@ create policy schoolbag_push_own on public.push_subscriptions for all to authent
 revoke all on public.profiles, public.dm_threads, public.dm_participants, public.dm_messages, public.push_subscriptions from anon, authenticated;
 grant select on public.profiles, public.dm_threads, public.dm_participants, public.dm_messages to authenticated;
 grant update (last_read_at) on public.dm_participants to authenticated;
-grant insert (thread_id, sender_id, message) on public.dm_messages to authenticated;
-grant update (message, edited_at), delete on public.dm_messages to authenticated;
+grant insert (thread_id, sender_id, message, text) on public.dm_messages to authenticated;
+grant update (message, text, edited_at), delete on public.dm_messages to authenticated;
 grant select, insert, update, delete on public.push_subscriptions to authenticated;
 
 do $$

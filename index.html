@@ -602,7 +602,7 @@ async function initChatHandlers() {
     input.value = "";
     sendBtn.disabled = true;
     try {
-      const { error } = await db.from("dm_messages").insert({ thread_id: threadId, sender_id: userId, message: msg });
+      const { error } = await db.from("dm_messages").insert({ thread_id: threadId, sender_id: userId, message: msg, text: msg });
       if (error) throw error;
       await loadChat();
     } catch (e) { toast("Error sending message: " + e.message); if (S.dm === threadId && $("#chatMsg")) $("#chatMsg").value = msg; }
@@ -1053,7 +1053,7 @@ function editChatModal(item) {
       const text = m.querySelector("#chatEdit").value.trim();
       if (!text) throw new Error("Please enter a message");
       if (S.user?.id !== userId) throw new Error("Sign in again to edit this message");
-      const { data, error } = await db.from("dm_messages").update({ message: text, edited_at: new Date().toISOString() }).eq("id", item.id).eq("sender_id", userId).select("id").maybeSingle();
+      const { data, error } = await db.from("dm_messages").update({ message: text, text, edited_at: new Date().toISOString() }).eq("id", item.id).eq("sender_id", userId).select("id").maybeSingle();
       if (error) throw error;
       if (!data) throw new Error("Message no longer available");
       m.remove(); await loadChat();

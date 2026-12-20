@@ -9,6 +9,6 @@
 
 Chat history is stored in the new `dm_*` tables; existing `class_chat` messages are not migrated. Push subscriptions are stored in `push_subscriptions`. Sending notifications requires a separate trusted server or Supabase Edge Function with the matching VAPID private key; it should send Web Push payloads with `title` and `body` only to intended thread participants. The service worker opens the chat tab when a notification is clicked.
 
-For existing chat installations, review and rerun `supabase-chat.sql` to add `edited_at` and the sender-only update and delete policies. Existing permissive policies and grants must also be reviewed.
+For existing chat installations, review and rerun `supabase-chat.sql` before deploying the updated app. It adds `text` and `edited_at` to messages, backfills `text`, and configures sender-only update and delete policies. Existing permissive policies and grants must also be reviewed.
 
 On startup, SchoolBag restores locally saved classes and also reads `class_members.user_id` when that column exists. The legacy class membership setup stores only display names, so it cannot identify account memberships across devices; linking memberships to user IDs requires a separate database setup. Existing classes saved on the device remain available.

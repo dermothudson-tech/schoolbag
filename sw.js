@@ -1,5 +1,5 @@
 // SchoolBag Service Worker
-const CACHE = 'schoolbag-shell-v3';
+const CACHE = 'schoolbag-shell-v4';
 
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
