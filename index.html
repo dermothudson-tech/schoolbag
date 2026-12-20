@@ -54,6 +54,7 @@ nav{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid 
 nav button{flex:1;border:0;background:none;padding:9px 2px;font-size:12px;color:var(--mu)}
 nav button span{display:block;font-size:20px}
 nav button.on{color:var(--g);font-weight:700}
+nav button .unread{display:inline-block;background:var(--rd);color:#fff;border-radius:999px;padding:1px 5px;font-size:11px;vertical-align:top}
 .fab{position:fixed;right:16px;bottom:84px;z-index:15}
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:50;display:flex;align-items:flex-end;justify-content:center}
 .modal.hide{display:none!important}
@@ -128,7 +129,7 @@ img.th{max-width:100%;border-radius:10px;margin-top:6px}
   <button data-t="hw"><span>📚</span>Homework</button>
   <button data-t="after"><span>⚽</span>After-School</button>
   <button data-t="qa"><span>❓</span>Q&A</button>
-  <button data-t="chat"><span>💬</span>Chat</button>
+  <button data-t="chat"><span>💬</span>Chat <span id="chatUnread" class="unread hide"></span></button>
 </nav>
 <div id="tip" class="tip hide">
   <button id="tipClose">✕</button>
@@ -145,8 +146,9 @@ img.th{max-width:100%;border-radius:10px;margin-top:6px}
 
 <script>
 /* ---------- Config ---------- */
-const SUPABASE_URL = "https://nowmrfhuwwycucsirzxr.supabase.co";
-const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5vd21yZmh1d3d5Y3Vjc2lyenhyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc1OTgxODQsImV4cCI6MjExMzE3NDE4NH0.J8lbyjcpE2Km9BrCOtovazEi-ZMUX_esrChP6dOSiIk";
+const SUPABASE_URL = "https://YOUR_PROJECT.supabase.co"; // Replace with your project URL.
+const SUPABASE_ANON_KEY = "YOUR_SUPABASE_ANON_KEY"; // Replace with your publishable/anon key.
+const VAPID_PUBLIC_KEY = "YOUR_VAPID_PUBLIC_KEY"; // Replace with your web push public key.
 const SCAN_FUNCTION_SLUG = "bright-worker";
 /*
  Assumed schema (adjust column names below if yours differ):
@@ -162,7 +164,8 @@ const SCAN_FUNCTION_SLUG = "bright-worker";
 */
 const ACTIVITY_TABLE = "activities";
 const BUCKET = "class-notes";
-const db = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const db = supabaseClient;
 
 /* ---------- State ---------- */
 const $ = s => document.querySelector(s);
@@ -177,6 +180,7 @@ const S = {
   current: ls.get("sb_current", null),     // class id
   tab: "today", filter: "all",
   events: [], homework: [], acts: [], posts: [], replies: {}, messages: [], members: [], dm: null,
+  user: null, threads: [], participants: [], profiles: [], chatMessages: [], chatLoading: false, chatError: "",
   done: ls.get("sb_hw_done", {}),
   editing: null,                             // {table, id} for current edit
   realtimeSub: null                          // realtime subscription
@@ -234,7 +238,6 @@ function joinModal(first) {
     </div>
     <div class="err" id="jErr"></div>
     <div class="row"><button class="b" id="jGo">Continue</button>${first ? "" : `<button class="b sec" id="jCancel">Cancel</button>`}</div>`);
-  if (first) m.dataset.lock = "1";
   let mode = "join";
   m.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => {
     mode = b.dataset.mode;
@@ -301,13 +304,11 @@ async function loadAll() {
     // Load each table independently so one failure doesn't block all tabs
     // Supabase query builders are thenables without .catch(), so wrap them
     const safe = async q => { try { return await q; } catch (e) { return { error: e, data: null }; } };
-    const [evRes, hwRes, acRes, qpRes, chRes, memRes] = await Promise.all([
+    const [evRes, hwRes, acRes, qpRes] = await Promise.all([
       safe(db.from("class_events").select("*").eq("class_id", id).order("event_date", { ascending: true })),
       safe(db.from("homework_items").select("*").eq("class_id", id).order("created_at", { ascending: false })),
       safe(db.from(ACTIVITY_TABLE).select("*").eq("class_id", id).order("created_at", { ascending: false })),
-      safe(db.from("qa_posts").select("*").eq("class_id", id).order("created_at", { ascending: false })),
-      safe(db.from("class_chat").select("*").eq("class_id", id).order("created_at", { ascending: true })),
-      safe(db.from("class_members").select("*").eq("class_id", id))
+      safe(db.from("qa_posts").select("*").eq("class_id", id).order("created_at", { ascending: false }))
     ]);
     
     // Handle errors per query and use empty arrays as fallback
@@ -315,15 +316,12 @@ async function loadAll() {
     if (hwRes.error) { toast("Load error (homework): " + hwRes.error.message); }
     if (acRes.error) { toast("Load error (activities): " + acRes.error.message); }
     if (qpRes.error) { toast("Load error (Q&A): " + qpRes.error.message); }
-    if (chRes.error) { toast("Load error (chat): " + chRes.error.message); }
     
     // Set state data with fallback to empty arrays
     S.events = evRes.data || [];
     S.homework = hwRes.data || [];
     S.acts = acRes.data || [];
     S.posts = qpRes.data || [];
-    S.messages = chRes.data || [];
-    S.members = memRes.error ? [] : (memRes.data || []);
     
     // Load Q&A replies only if there are posts
     S.replies = {};
@@ -340,7 +338,6 @@ async function loadAll() {
       }
     }
     
-    subscribeToChat(id);
   } catch (e) {
     toast("Critical load error: " + e.message);
     S.events = [];
@@ -354,28 +351,6 @@ async function loadAll() {
     // Always render the active tab and clear loading state
     render();
   }
-}
-
-const involvesMe = m => m.author === S.name || m.recipient === S.name;
-function refreshChat() { if (S.tab === "chat") { render(); if (S.dm) scrollToBottom(); } }
-
-function subscribeToChat(classId) {
-  if (S.realtimeSub) S.realtimeSub.unsubscribe();
-  S.realtimeSub = db.channel(`class_chat:${classId}`)
-    .on("postgres_changes", { event: "*", schema: "public", table: "class_chat", filter: `class_id=eq.${classId}` }, (p) => {
-      if (p.eventType === "INSERT") {
-        if (p.new.recipient && !involvesMe(p.new)) return; // someone else's DM
-        if (!S.messages.some(m => m.id === p.new.id)) S.messages.push(p.new);
-        refreshChat();
-      } else if (p.eventType === "UPDATE") {
-        const idx = S.messages.findIndex(m => m.id === p.new.id);
-        if (idx >= 0) { S.messages[idx] = p.new; refreshChat(); }
-      } else if (p.eventType === "DELETE") {
-        S.messages = S.messages.filter(m => m.id !== p.old.id);
-        refreshChat();
-      }
-    })
-    .subscribe();
 }
 
 /* ---------- Rendering ---------- */
@@ -404,9 +379,15 @@ function render() {
   else if (S.tab === "after") v.innerHTML = viewAfter();
   else if (S.tab === "qa") v.innerHTML = viewQa();
   else if (S.tab === "chat") {
-    const draft = $("#chatMsg")?.value || "";
+    const previousInput = $("#chatMsg"), draft = previousInput?.value || "";
+    const focused = document.activeElement === previousInput;
+    const start = previousInput?.selectionStart, end = previousInput?.selectionEnd;
     v.innerHTML = viewChat();
-    const inp = $("#chatMsg"); if (inp && draft) inp.value = draft;
+    const inp = $("#chatMsg");
+    if (inp) {
+      inp.value = draft;
+      if (focused) { inp.focus(); inp.setSelectionRange(start, end); }
+    }
     if (S.dm) scrollToBottom();
     initChatHandlers();
   }
@@ -493,65 +474,105 @@ function fmtTime(ts) {
   return d.toLocaleTimeString("en-IE", { hour: "2-digit", minute: "2-digit" });
 }
 
-const dmThread = who => S.messages.filter(m => (m.author === S.name && m.recipient === who) || (m.author === who && m.recipient === S.name))
-  .sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
-
-function dmContacts() {
-  const names = new Set();
-  S.members.forEach(m => names.add(m.display_name));
-  S.messages.forEach(m => { names.add(m.author); if (m.recipient) names.add(m.recipient); });
-  names.delete(S.name); names.delete(null); names.delete(undefined); names.delete("");
-  return [...names].map(name => { const t = dmThread(name); return { name, last: t[t.length - 1] }; })
-    .sort((a, b) => (b.last ? new Date(b.last.created_at) : 0) - (a.last ? new Date(a.last.created_at) : 0) || a.name.localeCompare(b.name));
+const profileName = id => S.profiles.find(profile => profile.id === id)?.full_name || "Parent";
+const threadMessages = id => S.chatMessages.filter(message => message.thread_id === id);
+const threadName = id => S.participants.filter(participant => participant.thread_id === id && participant.user_id !== S.user?.id)
+  .map(participant => profileName(participant.user_id)).join(", ") || "Conversation";
+function unreadCount(id) {
+  const member = S.participants.find(participant => participant.thread_id === id && participant.user_id === S.user?.id);
+  return threadMessages(id).filter(message => message.sender_id !== S.user?.id && (!member?.last_read_at || message.created_at > member.last_read_at)).length;
 }
-
-function viewChat() { return S.dm ? viewThread() : viewDmList(); }
-
-function viewDmList() {
-  const contacts = dmContacts();
-  return `<div class="dmList">
-    <div class="row" style="margin:8px 0"><input id="dmNew" list="dmNames" placeholder="Start a DM — type a parent's name" autocomplete="off" style="flex:1;margin:0">
-      <datalist id="dmNames">${contacts.map(c => `<option value="${esc(c.name)}">`).join("")}</datalist>
-      <button class="b sm" id="dmStart">+ New DM</button></div>
-    <h3 style="margin:12px 0 8px">Class Parents / Conversations</h3>
-    <div class="card">${contacts.length ? contacts.map(c => `<div class="dmRow">
-      <div style="flex:1;min-width:0"><strong>${esc(c.name)}</strong>
-        <div class="muted dmPrev">${c.last ? `${c.last.author === S.name ? "You: " : ""}${esc(c.last.message)}` : "No messages yet"}</div></div>
-      ${c.last ? `<span class="chatTime">${esc(fmtTime(c.last.created_at))}</span>` : ""}
-      <button class="b sm" data-dm="${esc(c.name)}">Message →</button></div>`).join("")
-      : `<div class="empty">No other parents have joined this class yet.<br>Use “+ New DM” to message someone by name.</div>`}</div></div>`;
+function updateUnreadBadge() {
+  const count = S.threads.reduce((total, thread) => total + unreadCount(thread.id), 0);
+  const badge = $("#chatUnread");
+  badge.textContent = count > 99 ? "99+" : String(count);
+  badge.classList.toggle("hide", !count);
 }
-
+let chatLoadVersion = 0;
+async function loadMessages(ids) {
+  const messages = [], pageSize = 500;
+  for (let offset = 0; ; offset += pageSize) {
+    const result = await db.from("dm_messages").select("*").in("thread_id", ids)
+      .order("created_at", { ascending: true }).order("id", { ascending: true }).range(offset, offset + pageSize - 1);
+    if (result.error) throw result.error;
+    messages.push(...(result.data || []));
+    if (!result.data || result.data.length < pageSize) return messages;
+  }
+}
+async function loadChat() {
+  if (!S.user) return;
+  const userId = S.user.id, version = ++chatLoadVersion;
+  try {
+    const membership = await db.from("dm_participants").select("*").eq("user_id", userId);
+    if (membership.error) throw membership.error;
+    const ids = (membership.data || []).map(member => member.thread_id);
+    const [threads, participants, messages] = await Promise.all([
+      ids.length ? db.from("dm_threads").select("*").in("id", ids) : { data: [] },
+      ids.length ? db.from("dm_participants").select("*").in("thread_id", ids) : { data: [] },
+      ids.length ? loadMessages(ids).then(data => ({ data })) : { data: [] }
+    ]);
+    for (const result of [threads, participants, messages]) if (result.error) throw result.error;
+    const profileIds = [...new Set((participants.data || []).map(member => member.user_id))];
+    const profiles = profileIds.length ? await db.from("profiles").select("id, full_name").in("id", profileIds) : { data: [] };
+    if (profiles.error) throw profiles.error;
+    if (version !== chatLoadVersion || S.user?.id !== userId) return;
+    S.threads = threads.data || []; S.participants = participants.data || [];
+    S.chatMessages = messages.data || []; S.profiles = profiles.data || []; S.chatError = "";
+    S.threads.sort((first, second) => {
+      const a = threadMessages(first.id).at(-1)?.created_at || first.created_at;
+      const b = threadMessages(second.id).at(-1)?.created_at || second.created_at;
+      return b.localeCompare(a);
+    });
+    updateUnreadBadge();
+    if (S.tab === "chat") { render(); if (S.dm) { scrollToBottom(); markThreadRead(S.dm); } }
+  } catch (error) {
+    if (version !== chatLoadVersion || S.user?.id !== userId) return;
+    S.chatError = error.message || "Could not load conversations.";
+    if (S.tab === "chat") render();
+  }
+}
+async function markThreadRead(id) {
+  const latest = threadMessages(id).at(-1);
+  const member = S.participants.find(participant => participant.thread_id === id && participant.user_id === S.user?.id);
+  if (!latest || !member || (member.last_read_at && member.last_read_at >= latest.created_at)) return;
+  const userId = S.user.id;
+  const { error } = await db.from("dm_participants").update({ last_read_at: latest.created_at }).eq("thread_id", id).eq("user_id", userId);
+  if (error) { toast("Could not mark messages read: " + error.message); return; }
+  if (S.user?.id !== userId) return;
+  member.last_read_at = latest.created_at;
+  updateUnreadBadge();
+}
+function subscribeToChat() {
+  if (S.realtimeSub) db.removeChannel(S.realtimeSub);
+  S.realtimeSub = db.channel(`dm-messages:${S.user.id}`)
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "dm_messages" }, () => loadChat())
+    .subscribe(status => { if (status === "SUBSCRIBED") loadChat(); });
+}
+function viewChat() {
+  if (!S.user) return `<div class="empty">Sign in to see your conversations.<br><button class="b" id="chatSignIn">Sign in</button></div>`;
+  if (S.chatError) return `<div class="empty">${esc(S.chatError)}<br><button class="b" id="chatRetry">Retry</button></div>`;
+  if (S.dm) return viewThread();
+  return `<div class="row sp"><h3>Conversations</h3><button class="b sm" id="dmStart" title="New conversation" aria-label="New conversation">+</button></div>
+    <div class="card">${S.threads.length ? S.threads.map(thread => {
+      const last = threadMessages(thread.id).at(-1), unread = unreadCount(thread.id);
+      return `<div class="dmRow"><div style="flex:1;min-width:0"><strong>${esc(threadName(thread.id))}</strong>
+        <div class="muted dmPrev">${last ? esc(last.message) : "No messages yet"}</div></div>
+        ${unread ? `<span class="tag ans">${unread}</span>` : ""}<button class="b sm" data-dm="${esc(thread.id)}">Open</button></div>`;
+    }).join("") : `<div class="empty">No conversations yet.</div>`}</div>`;
+}
 function viewThread() {
-  const msgs = dmThread(S.dm);
-  return `<div class="chatContainer">
-    <div class="dmHead"><button class="b sec sm" id="dmBack">← Back to Parents</button><strong>Chat with ${esc(S.dm)}</strong></div>
-    <div class="chatMessages">${msgs.length ? msgs.map(m => {
-      const isOwn = m.author === S.name;
-      return `<div class="chatBubble ${isOwn ? "own" : "other"}">
-      <div class="chatCol">
-        <div class="msg">
-          <div class="msgText">${esc(m.message)}</div>
-          <div class="chatMeta">
-            <span class="chatTime">${esc(fmtTime(m.created_at))}</span>
-            ${isOwn ? `<button class="chatAct" title="Edit" data-edit="chat" data-id="${esc(m.id)}">✏️</button><button class="chatAct" title="Delete" data-del="chat" data-id="${esc(m.id)}">🗑️</button>` : ""}
-          </div>
-        </div>
-      </div>
-    </div>`;
-    }).join("") : `<div class="chatEmpty">💬 No messages yet — say hello to ${esc(S.dm)}!</div>`}</div>
-    <div class="chatInput">
-      <input id="chatMsg" placeholder="Message ${esc(S.dm)}…" autocomplete="off">
-      <button class="b" id="chatSend">Send</button>
-    </div></div>`;
+  const messages = threadMessages(S.dm);
+  return `<div class="chatContainer"><div class="dmHead"><button class="b sec sm" id="dmBack">← Back</button><strong>${esc(threadName(S.dm))}</strong></div>
+    <div class="chatMessages">${messages.length ? messages.map(message => {
+      const own = message.sender_id === S.user.id;
+      return `<div class="chatBubble ${own ? "own" : "other"}"><div class="chatCol">
+        ${own ? "" : `<div class="author">${esc(profileName(message.sender_id))}</div>`}
+        <div class="msg"><div class="msgText">${esc(message.message)}</div><div class="chatMeta"><span class="chatTime">${esc(fmtTime(message.created_at))}</span></div></div>
+        </div></div>`;
+    }).join("") : `<div class="chatEmpty">No messages yet.</div>`}</div>
+    <div class="chatInput"><input id="chatMsg" placeholder="Write a message…" autocomplete="off"><button class="b" id="chatSend">Send</button></div></div>`;
 }
-
-function openDm(name) {
-  name = String(name || "").trim();
-  if (!name) return;
-  if (name === S.name) return toast("That's you — pick another parent");
-  S.dm = name; render();
-}
+function openDm(id) { S.dm = id; render(); scrollToBottom(); markThreadRead(id); }
 
 function scrollToBottom() {
   setTimeout(() => {
@@ -561,27 +582,22 @@ function scrollToBottom() {
 }
 
 async function initChatHandlers() {
-  const dmNew = $("#dmNew");
-  if (dmNew) dmNew.addEventListener("keypress", e => { if (e.key === "Enter") openDm(dmNew.value); });
   const input = $("#chatMsg"), sendBtn = $("#chatSend");
-  if (!sendBtn || !input || !S.dm) return; // Safety check for both elements
-  
+  if (!sendBtn || !input || !S.dm || !S.user) return;
   sendBtn.onclick = async () => {
     const msg = input.value.trim();
     if (!msg) return;
-    const to = S.dm;
+    const threadId = S.dm, userId = S.user.id;
     input.value = "";
     sendBtn.disabled = true;
     try {
-      const { data, error } = await db.from("class_chat").insert({ class_id: S.current, author: S.name, recipient: to, message: msg }).select().single();
+      const { error } = await db.from("dm_messages").insert({ thread_id: threadId, sender_id: userId, message: msg });
       if (error) throw error;
-      if (!S.messages.some(m => m.id === data.id)) S.messages.push(data);
-      refreshChat();
-    } catch (e) { toast("Error sending message: " + e.message); input.value = msg; }
+      await loadChat();
+    } catch (e) { toast("Error sending message: " + e.message); if (S.dm === threadId && $("#chatMsg")) $("#chatMsg").value = msg; }
     finally { sendBtn.disabled = false; }
   };
-  
-  input.addEventListener("keypress", e => { if (e.key === "Enter" && sendBtn) sendBtn.click(); });
+  input.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); sendBtn.click(); } });
 }
 
 /* ---------- Inserts / modals ---------- */
@@ -782,6 +798,144 @@ function askModal() {
     <div class="row"><button class="b" id="ok">Post</button><button class="b sec" id="no">Cancel</button></div>`);
   m.querySelector("#no").onclick = () => m.remove();
   m.querySelector("#ok").onclick = async () => { const q = m.querySelector("#qT").value.trim(); if (!q) return; if (await ins("qa_posts", { class_id: S.current, question: q, author: S.name })) m.remove(); };
+}
+
+function newChatModal() {
+  const selected = new Set();
+  const userId = S.user.id;
+  const m = modal(`<h2>New conversation</h2><label class="f" for="dmSearch">Search parents</label>
+    <input id="dmSearch" type="search" placeholder="Search by name" autocomplete="off">
+    <div id="dmPeople"></div><div class="err" id="dmError"></div>
+    <div class="row"><button class="b" id="dmCreate">Start conversation</button><button class="b sec" id="dmCancel">Cancel</button></div>`);
+  const list = m.querySelector("#dmPeople"), search = m.querySelector("#dmSearch");
+  let searchVersion = 0;
+  const draw = async () => {
+    const version = ++searchVersion, term = search.value.trim().replace(/[\\%_]/g, "\\$&");
+    let query = db.from("profiles").select("id, full_name").neq("id", userId).order("full_name").limit(15);
+    if (term) query = query.ilike("full_name", `%${term}%`);
+    const { data, error } = await query;
+    if (version !== searchVersion || S.user?.id !== userId) return;
+    if (error) { m.querySelector("#dmError").textContent = error.message; return; }
+    m.querySelector("#dmError").textContent = "";
+    list.innerHTML = (data || []).map(profile => `<label class="dmRow"><input type="checkbox" data-person="${esc(profile.id)}" ${selected.has(profile.id) ? "checked" : ""} style="width:auto;margin:0"><span>${esc(profile.full_name)}</span></label>`).join("") || `<div class="empty">No parents found.</div>`;
+  };
+  search.oninput = draw;
+  list.onchange = event => { const id = event.target.dataset.person; if (id) event.target.checked ? selected.add(id) : selected.delete(id); };
+  m.querySelector("#dmCancel").onclick = () => m.remove();
+  m.querySelector("#dmCreate").onclick = async () => {
+    const err = m.querySelector("#dmError"), button = m.querySelector("#dmCreate");
+    if (S.user?.id !== userId) { err.textContent = "Sign in again to start a conversation."; return; }
+    if (!selected.size) { err.textContent = "Select at least one parent."; return; }
+    button.disabled = true; err.textContent = "";
+    try {
+      const { data, error } = await db.rpc("start_dm_thread", { recipient_ids: [...selected] });
+      if (error) throw error;
+      await loadChat(); m.remove(); openDm(data);
+    } catch (error) { err.textContent = error.message || "Could not start conversation."; button.disabled = false; }
+  };
+  draw();
+}
+
+async function setPushEnabled(enabled) {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) throw new Error("Push notifications are not supported in this browser.");
+  const registration = await workerRegistration;
+  if (!registration) throw new Error("Service worker registration failed.");
+  let subscription = await registration.pushManager.getSubscription();
+  if (enabled) {
+    if (VAPID_PUBLIC_KEY === "YOUR_VAPID_PUBLIC_KEY") throw new Error("Configure the VAPID public key first.");
+    if (await Notification.requestPermission() !== "granted") throw new Error("Notification permission was not granted.");
+    let created = false;
+    if (!subscription) {
+      const key = VAPID_PUBLIC_KEY.replace(/-/g, "+").replace(/_/g, "/");
+      const bytes = Uint8Array.from(atob(key.padEnd(Math.ceil(key.length / 4) * 4, "=")), character => character.charCodeAt(0));
+      subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes });
+      created = true;
+    }
+    const { error } = await db.from("push_subscriptions").upsert({ user_id: S.user.id, endpoint: subscription.endpoint, subscription: subscription.toJSON() }, { onConflict: "endpoint" });
+    if (error) { if (created) await subscription.unsubscribe(); throw error; }
+  } else if (subscription) {
+    const { error } = await db.from("push_subscriptions").delete().eq("user_id", S.user.id).eq("endpoint", subscription.endpoint);
+    if (error) throw error;
+    await subscription.unsubscribe();
+  }
+}
+
+function accountModal() {
+  const m = modal(`<h2>Account</h2><div id="accountBody"></div><div class="err" id="accountError"></div><button class="b sec sm" id="accountClose">Close</button>`);
+  const body = m.querySelector("#accountBody"), err = m.querySelector("#accountError");
+  m.querySelector("#accountClose").onclick = () => m.remove();
+  const signedIn = async () => {
+    body.innerHTML = `<p><strong>${esc(S.user.user_metadata?.full_name || S.name || "Parent")}</strong><br><span class="muted">${esc(S.user.email)}</span></p>
+      <label class="row"><input id="pushToggle" type="checkbox" style="width:auto;margin:0"> Push notifications</label>
+      <div class="row" style="margin:14px 0"><button class="b sec" id="classSettings">Class settings</button><button class="b red" id="signOut">Sign Out</button></div>`;
+    const toggle = body.querySelector("#pushToggle");
+    toggle.disabled = true;
+    toggle.onchange = async () => {
+      toggle.disabled = true; err.textContent = "";
+      try { await setPushEnabled(toggle.checked); }
+      catch (error) { toggle.checked = !toggle.checked; err.textContent = error.message; }
+      finally { toggle.disabled = false; }
+    };
+    body.querySelector("#classSettings").onclick = () => { m.remove(); profileModal(); };
+    body.querySelector("#signOut").onclick = async () => {
+      try {
+        if (toggle.checked) await setPushEnabled(false);
+        const { error } = await supabaseClient.auth.signOut(); if (error) throw error;
+        m.remove();
+      } catch (error) { err.textContent = error.message; }
+    };
+    if ("serviceWorker" in navigator && "PushManager" in window) {
+      const registration = await workerRegistration;
+      if (!registration) throw new Error("Service worker registration failed.");
+      const subscription = await registration.pushManager.getSubscription();
+      if (subscription) {
+        const { data, error } = await db.from("push_subscriptions").select("endpoint").eq("user_id", S.user.id).eq("endpoint", subscription.endpoint).maybeSingle();
+        if (error) throw error;
+        toggle.checked = !!data;
+      }
+      toggle.disabled = false;
+    }
+  };
+  const signedOut = (mode = "signin", email = "") => {
+    const create = mode === "signup";
+    body.innerHTML = `<div class="row"><button class="pill ${create ? "" : "on"}" id="accountSignin">Sign In</button><button class="pill ${create ? "on" : ""}" id="accountSignup">Create Account</button></div>
+      <form id="accountForm">${create ? `<label class="f" for="accountName">Parent / User Name</label><input id="accountName" required autocomplete="name">` : ""}
+      <label class="f" for="accountEmail">Email</label><input id="accountEmail" type="email" required autocomplete="email" value="${esc(email)}">
+      <label class="f" for="accountPassword">Password</label><input id="accountPassword" type="password" required minlength="6" autocomplete="${create ? "new-password" : "current-password"}">
+      <button class="b" type="submit">${create ? "Create Account" : "Sign In"}</button></form><div id="verification"></div><div style="height:12px"></div>`;
+    body.querySelector("#accountSignin").onclick = () => signedOut("signin", body.querySelector("#accountEmail").value);
+    body.querySelector("#accountSignup").onclick = () => signedOut("signup", body.querySelector("#accountEmail").value);
+    body.querySelector("#accountForm").onsubmit = async event => {
+      event.preventDefault(); err.textContent = "";
+      const button = event.currentTarget.querySelector("button[type=submit]"), address = body.querySelector("#accountEmail").value.trim();
+      const password = body.querySelector("#accountPassword").value;
+      button.disabled = true;
+      try {
+        if (create) {
+          const full_name = body.querySelector("#accountName").value.trim();
+          if (!full_name) throw new Error("Enter your name.");
+          const { data, error } = await supabaseClient.auth.signUp({ email: address, password, options: { data: { full_name }, emailRedirectTo: window.location.origin + window.location.pathname } });
+          if (error) throw error;
+          if (data.session) await supabaseClient.auth.signOut();
+          const verification = body.querySelector("#verification");
+          verification.innerHTML = `<p>Click the verification link in your email before signing in.</p><button class="b sec sm" id="resendVerification">Resend verification email</button>`;
+          verification.querySelector("#resendVerification").onclick = async () => {
+            const resend = verification.querySelector("#resendVerification"); resend.disabled = true;
+            const { error: resendError } = await supabaseClient.auth.resend({ type: "signup", email: address });
+            if (resendError) err.textContent = resendError.message; else toast("Verification email sent.");
+            resend.disabled = false;
+          };
+        } else {
+          const { data, error } = await supabaseClient.auth.signInWithPassword({ email: address, password });
+          if (error) throw error;
+          if (!data.user?.email_confirmed_at) { await supabaseClient.auth.signOut(); throw new Error("Verify your email before signing in."); }
+          m.remove();
+        }
+      } catch (error) { err.textContent = error.message || "Account request failed."; }
+      finally { button.disabled = false; }
+    };
+  };
+  if (S.user) signedIn().catch(error => { err.textContent = error.message; }); else signedOut();
 }
 
 function profileModal() {
@@ -1024,14 +1178,16 @@ function normEvent(e) {
 $("#scanBtn").onclick = () => $("#scanInput").click();
 $("#camBtn").onclick = () => $("#scanInput").click();
 $("#galBtn").onclick = () => $("#galleryInput").click();
-$("#profileBtn").onclick = () => profileModal();
+$("#profileBtn").onclick = () => accountModal();
 for (const id of ["#scanInput", "#galleryInput"]) $(id).onchange = e => { handleScan([...e.target.files]); e.target.value = ""; };
 $("#nav").onclick = e => { const b = e.target.closest("button"); if (b) { if (b.dataset.t === "chat" && S.tab !== "chat") S.dm = null; S.tab = b.dataset.t; render(); window.scrollTo(0, 0); } };
 
 $("#view").addEventListener("click", async e => {
   const t = e.target.closest("button, input[type=checkbox]"); if (!t) return;
   if (t.dataset.dm) openDm(t.dataset.dm);
-  else if (t.id === "dmStart") openDm($("#dmNew").value);
+  else if (t.id === "dmStart") newChatModal();
+  else if (t.id === "chatSignIn") accountModal();
+  else if (t.id === "chatRetry") loadChat();
   else if (t.id === "dmBack") { S.dm = null; render(); }
   else if (t.id === "waBtn") shareWhatsApp();
   else if (t.id === "addEv") addEventModal();
@@ -1085,9 +1241,10 @@ $("#view").addEventListener("change", e => {
 
 /* ---------- Boot ---------- */
 let deferredPrompt = null;
+let workerRegistration = null;
 
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js').catch(err => console.log('SW registration failed:', err));
+  workerRegistration = navigator.serviceWorker.register('./sw.js').catch(err => { console.log('SW registration failed:', err); return null; });
 }
 
 window.addEventListener('beforeinstallprompt', e => {
@@ -1105,7 +1262,7 @@ window.addEventListener('appinstalled', () => {
 });
 
 async function boot() {
-  if (!S.name || !S.classes.length) { renderHeader(); $("#view").innerHTML = ""; joinModal(true); return; }
+  if (!S.name || !S.classes.length) { renderHeader(); render(); if (S.tab !== "chat") joinModal(true); return; }
   if (!S.classes.find(c => c.id === S.current)) S.current = S.classes[0].id;
   renderHeader(); await loadAll();
 }
@@ -1182,6 +1339,21 @@ function showInstallGuide() {
   }
   document.querySelector("#installGuideModal").classList.remove("hide");
 }
+function showChat() { S.tab = "chat"; S.dm = null; render(); }
+if (new URLSearchParams(location.search).get("view") === "chat") S.tab = "chat";
+if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", event => {
+  if (event.data?.type === "OPEN_CHAT") showChat();
+});
+supabaseClient.auth.onAuthStateChange((_event, session) => {
+  const user = session?.user?.email_confirmed_at ? session.user : null;
+  if (S.user?.id === user?.id) return;
+  S.user = user; S.dm = null; S.threads = []; S.participants = []; S.profiles = []; S.chatMessages = []; S.chatError = "";
+  chatLoadVersion++;
+  if (S.realtimeSub) { db.removeChannel(S.realtimeSub); S.realtimeSub = null; }
+  updateUnreadBadge();
+  if (S.tab === "chat") render();
+  if (user) setTimeout(() => { if (S.user?.id === user.id) { loadChat(); subscribeToChat(); } }, 0);
+});
 boot();
 showTip();
 </script>
