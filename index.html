@@ -181,6 +181,7 @@ const S = {
   tab: "today", filter: "all",
   events: [], homework: [], acts: [], posts: [], replies: {}, messages: [], members: [], dm: null,
   user: null, threads: [], participants: [], profiles: [], chatMessages: [], chatLoading: false, chatError: "",
+  accountName: "",
   done: ls.get("sb_hw_done", {}),
   editing: null,                             // {table, id} for current edit
   realtimeSub: null                          // realtime subscription
@@ -219,14 +220,22 @@ function genCode(name) {
   return `${base}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
 }
 
-function joinModal(first) {
+async function joinModal(first) {
+  const userId = S.user?.id;
+  if (userId && !S.accountName) {
+    try {
+      const { data, error } = await db.from("profiles").select("full_name").eq("id", userId).maybeSingle();
+      if (!error && S.user?.id === userId) S.accountName = data?.full_name || "";
+    } catch (error) { console.warn("Profile load failed:", error); }
+    if (S.user?.id !== userId) return;
+  }
   const m = modal(`
     <h2>${first ? "Welcome to SchoolBag 🎒" : "Add a class"}</h2>
     <div class="row" style="margin-bottom:8px">
       <button class="pill on" data-mode="join">Join with code</button>
       <button class="pill" data-mode="create">+ Create New Class</button>
     </div>
-    ${first ? `<label class="f">Your display name</label><input id="jName" placeholder="Sarah - Leo's Mam" value="${esc(S.name)}">` : ""}
+    <label class="f">Your display name</label><input id="jName" value="${esc(S.accountName || S.user?.user_metadata?.full_name || S.name)}">
     <div id="jJoin">
       <label class="f">Class join code</label>
       <input id="jCode" placeholder="LEIXLIP-2B" value="${first ? "LEIXLIP-2B" : ""}" autocapitalize="characters">
@@ -237,7 +246,9 @@ function joinModal(first) {
       <p class="muted">We'll generate a code you can share with other parents.</p>
     </div>
     <div class="err" id="jErr"></div>
-    <div class="row"><button class="b" id="jGo">Continue</button>${first ? "" : `<button class="b sec" id="jCancel">Cancel</button>`}</div>`);
+    <div class="row"><button class="b" id="jGo">Continue</button><button class="b sec" id="jCancel">Cancel</button></div>`);
+  const dismiss = () => { ls.set(`sb_join_dismissed:${userId || "guest"}`, true); m.remove(); renderHeader(); };
+  m.addEventListener("click", e => { if (e.target === m) dismiss(); });
   let mode = "join";
   m.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => {
     mode = b.dataset.mode;
@@ -245,7 +256,7 @@ function joinModal(first) {
     m.querySelector("#jJoin").classList.toggle("hide", mode !== "join");
     m.querySelector("#jCreate").classList.toggle("hide", mode !== "create");
   });
-  const cancel = m.querySelector("#jCancel"); if (cancel) cancel.onclick = () => { m.remove(); renderHeader(); };
+  m.querySelector("#jCancel").onclick = dismiss;
   m.querySelector("#jGo").onclick = async () => {
     const err = m.querySelector("#jErr"); err.textContent = "";
     const nameEl = m.querySelector("#jName");
@@ -278,7 +289,7 @@ function joinModal(first) {
 
 function renderHeader() {
   const sel = $("#classSel");
-  sel.innerHTML = S.classes.map(c => `<option value="${esc(c.id)}" ${c.id === S.current ? "selected" : ""}>${esc(c.name)}</option>`).join("")
+  sel.innerHTML = (S.classes.length ? S.classes.map(c => `<option value="${esc(c.id)}" ${c.id === S.current ? "selected" : ""}>${esc(c.name)}</option>`).join("") : `<option value="" selected disabled>Choose a class</option>`)
     + `<option value="__add">+ Add / Create class…</option>`;
   sel.onchange = () => {
     if (sel.value === "__add") { sel.value = S.current; joinModal(false); return; }
@@ -1272,8 +1283,52 @@ window.addEventListener('appinstalled', () => {
   ls.set("sb_tip_dismissed", true);
 });
 
+let bootVersion = 0;
 async function boot() {
-  if (!S.name || !S.classes.length) { renderHeader(); render(); if (S.tab !== "chat") joinModal(true); return; }
+  const version = ++bootVersion;
+  let user;
+  try {
+    const { data, error } = await supabaseClient.auth.getSession();
+    if (version !== bootVersion) return;
+    if (error) throw error;
+    user = data.session?.user?.email_confirmed_at ? data.session.user : null;
+    setAuthenticatedUser(user);
+    if (user) {
+      const [profile, membership] = await Promise.all([
+        db.from("profiles").select("full_name").eq("id", user.id).maybeSingle(),
+        db.from("class_members").select("class_id").eq("user_id", user.id)
+      ]);
+      if (version !== bootVersion || S.user?.id !== user.id) return;
+      if (!profile.error) S.accountName = profile.data?.full_name || "";
+      if (!membership.error) {
+        const ids = [...new Set((membership.data || []).map(member => member.class_id).filter(Boolean))];
+        if (ids.length) {
+          const classes = await db.from("classes").select("id, name, join_code").in("id", ids);
+          if (version !== bootVersion || S.user?.id !== user.id) return;
+          if (classes.error) throw classes.error;
+          for (const c of classes.data || []) {
+            if (!S.classes.some(existing => existing.id === c.id)) S.classes.push({ id: c.id, name: c.name, join_code: c.join_code });
+          }
+        }
+        persistClasses();
+      } else if (membership.error.code !== "42703" && membership.error.code !== "PGRST204") {
+        throw membership.error;
+      }
+    }
+  } catch (error) {
+    if (version !== bootVersion) return;
+    console.warn("Session or class load failed:", error);
+    renderHeader(); render();
+    if (S.classes.length) await loadAll();
+    else toast("Could not check your classes. Please try again.");
+    return;
+  }
+  if (!S.classes.length) {
+    renderHeader(); render();
+    if (S.tab !== "chat" && !ls.get(`sb_join_dismissed:${user?.id || "guest"}`, false)) await joinModal(true);
+    return;
+  }
+  if (!S.name && S.accountName) { S.name = S.accountName; ls.set("sb_name", S.name); }
   if (!S.classes.find(c => c.id === S.current)) S.current = S.classes[0].id;
   renderHeader(); await loadAll();
 }
@@ -1355,15 +1410,22 @@ if (new URLSearchParams(location.search).get("view") === "chat") S.tab = "chat";
 if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", event => {
   if (event.data?.type === "OPEN_CHAT") showChat();
 });
-supabaseClient.auth.onAuthStateChange((_event, session) => {
-  const user = session?.user?.email_confirmed_at ? session.user : null;
-  if (S.user?.id === user?.id) return;
-  S.user = user; S.dm = null; S.threads = []; S.participants = []; S.profiles = []; S.chatMessages = []; S.chatError = "";
+function setAuthenticatedUser(user) {
+  if (S.user?.id === user?.id) return false;
+  S.user = user; S.accountName = ""; S.dm = null; S.threads = []; S.participants = []; S.profiles = []; S.chatMessages = []; S.chatError = "";
   chatLoadVersion++;
   if (S.realtimeSub) { db.removeChannel(S.realtimeSub); S.realtimeSub = null; }
   updateUnreadBadge();
   if (S.tab === "chat") render();
   if (user) setTimeout(() => { if (S.user?.id === user.id) { loadChat(); subscribeToChat(); } }, 0);
+  return true;
+}
+supabaseClient.auth.onAuthStateChange((event, session) => {
+  const user = session?.user?.email_confirmed_at ? session.user : null;
+  if (setAuthenticatedUser(user) && event !== "INITIAL_SESSION") {
+    bootVersion++;
+    setTimeout(() => boot(), 0);
+  }
 });
 boot();
 showTip();
