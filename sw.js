@@ -1,9 +1,14 @@
 // SchoolBag Service Worker
-const CACHE = 'schoolbag-shell-v4';
+const CACHE = 'schoolbag-shell-v5';
+const SHELL_ASSETS = [new URL('./schoolbag-badge.png', self.registration.scope).href];
 
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
   const app = new URL('./', self.registration.scope);
+  if (event.request.method === 'GET' && SHELL_ASSETS.includes(url.href)) {
+    event.respondWith(caches.open(CACHE).then(async cache => (await cache.match(event.request)) || fetch(event.request)));
+    return;
+  }
   if (event.request.method !== 'GET' || event.request.mode !== 'navigate' || url.origin !== app.origin ||
       (url.pathname !== app.pathname && url.pathname !== app.pathname + 'index.html')) {
     event.respondWith(fetch(event.request));
@@ -25,7 +30,11 @@ self.addEventListener('fetch', event => {
 });
 
 self.addEventListener('install', event => {
-  self.skipWaiting();
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    await cache.addAll(SHELL_ASSETS.map(asset => new Request(asset, { cache: 'reload' })));
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', event => {
@@ -43,6 +52,8 @@ self.addEventListener('push', event => {
   }
   event.waitUntil(self.registration.showNotification(payload.title || 'SchoolBag', {
     body: payload.body || 'You have a new message.',
+    icon: './icon-192.png',
+    badge: './schoolbag-badge.png',
     data: { url: new URL('./?view=chat', self.registration.scope).href }
   }));
 });
